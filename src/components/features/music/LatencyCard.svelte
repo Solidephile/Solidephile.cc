@@ -4,8 +4,6 @@ import { onMount } from "svelte";
 import { readStored, writeStored } from "@/utils/storage-utils";
 import { player } from "./player.svelte";
 
-let { accent = "" }: { accent?: string } = $props();
-
 const SOURCE_LABELS: Record<string, string> = {
 	none: "未测",
 	auto: "自动",
@@ -49,10 +47,7 @@ function updateOffsetMs(value: number): void {
 }
 </script>
 
-<div
-	class="card-base p-5 sm:p-7"
-	style:--latency-accent={accent || "var(--primary)"}
->
+<div class="card-base p-5 sm:p-7">
 	<button
 		type="button"
 		class="group flex w-full flex-wrap items-center gap-2 text-left"
@@ -63,7 +58,7 @@ function updateOffsetMs(value: number): void {
 		<Icon
 			icon="material-symbols:timer"
 			class="text-2xl"
-			style="color: var(--latency-accent)"
+			style="color: var(--primary)"
 		/>
 		<span class="text-lg font-bold text-90">播放延迟校准</span>
 		<span class="ml-auto text-base tabular-nums text-(--content-meta)">
@@ -128,7 +123,7 @@ function updateOffsetMs(value: number): void {
 				value={offsetMs}
 				aria-label="手动延迟偏移毫秒数"
 				oninput={(event) => updateOffsetMs(Number(event.currentTarget.value))}
-				class="latency-number w-20 rounded-md border border-(--line-divider) bg-transparent px-2 py-1 text-right tabular-nums text-90 focus:border-(--latency-accent) focus:outline-none"
+				class="latency-number w-20 rounded-md border border-(--line-divider) bg-transparent px-2 py-1 text-right tabular-nums text-90 focus:border-(--primary) focus:outline-none"
 			/>
 			<span class="text-(--content-meta)">ms</span>
 			<button
@@ -167,7 +162,7 @@ function updateOffsetMs(value: number): void {
 		border-radius: 999px;
 		background: linear-gradient(
 			to right,
-			var(--latency-accent) var(--pct),
+			var(--primary) var(--pct),
 			color-mix(in oklab, currentColor 20%, transparent) var(--pct)
 		);
 	}
@@ -180,7 +175,7 @@ function updateOffsetMs(value: number): void {
 		margin-top: -4px;
 		border: 0;
 		border-radius: 50%;
-		background: var(--latency-accent);
+		background: var(--primary);
 		box-shadow: 0 1px 3px rgb(0 0 0 / 0.25);
 	}
 
@@ -189,7 +184,7 @@ function updateOffsetMs(value: number): void {
 		border-radius: 999px;
 		background: linear-gradient(
 			to right,
-			var(--latency-accent) var(--pct),
+			var(--primary) var(--pct),
 			color-mix(in oklab, currentColor 20%, transparent) var(--pct)
 		);
 	}
@@ -199,13 +194,13 @@ function updateOffsetMs(value: number): void {
 		height: 12px;
 		border: 0;
 		border-radius: 50%;
-		background: var(--latency-accent);
+		background: var(--primary);
 		box-shadow: 0 1px 3px rgb(0 0 0 / 0.25);
 	}
 
 	.latency-range:focus-visible {
 		outline: 2px solid
-			color-mix(in oklab, var(--latency-accent) 60%, transparent);
+			color-mix(in oklab, var(--primary) 60%, transparent);
 		outline-offset: 3px;
 		border-radius: 999px;
 	}

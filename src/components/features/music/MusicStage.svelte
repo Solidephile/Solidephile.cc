@@ -6,6 +6,7 @@ import {
 } from "@/config/musicVisualizerConfig";
 import type { MusicTrack } from "@/types/music";
 import type { LyricLine } from "@/utils/lrc";
+import { autoMix } from "@/utils/lyric-paint";
 import { readStored, writeStored } from "@/utils/storage-utils";
 import BeatRing from "./BeatRing.svelte";
 import CoverPane from "./CoverPane.svelte";
@@ -26,6 +27,8 @@ import TransportBar from "./TransportBar.svelte";
  *
  * `--music-accent` 在这里统一定义，子组件直接用；卡片外观就是 `card-base`。
  */
+type MusicAccent = string | { light?: string; dark?: string };
+
 let {
 	track,
 	lyrics,
@@ -40,8 +43,8 @@ let {
 	lyrics: LyricLine[];
 	/** 一句话描述，显示在封面下方；同时会带到页面顶部横幅 */
 	quote?: string;
-	/** frontmatter 里的主题色，空串表示用全站主题色 */
-	accent?: string;
+	/** frontmatter 里的主题色：一个字符串（两套都推导）或 { light, dark }；空串 = 全站主题色 */
+	accent?: MusicAccent;
 	/** frontmatter 里的频谱覆写（只写想改的字段，其余用全局默认） */
 	spectrum?: Partial<MusicVisualizerConfig>;
 	/** kiai 区间（秒）：这段时间光晕每拍闪一次、左右交替（非 kiai 是每 4 拍两侧同时） */
@@ -66,6 +69,26 @@ $effect(() => {
 const visualizer = $derived<MusicVisualizerConfig>({
 	...musicVisualizerConfig,
 	...spectrum,
+});
+
+/**
+ * 单曲主题色的亮 / 暗两份。
+ *
+ * frontmatter 可以只写一个字符串（两套都由它推导），也可以写 `{ light, dark }`；
+ * 只写了其中一套时，另一套由它推导。推导规则与歌词颜色一致：亮色向 #111 混 8%、
+ * 暗色向 #fff 混 12%。都没有时返回 null，交给 CSS 回退到站点主题色。
+ */
+const accentPair = $derived.by(() => {
+	const base = typeof accent === "string" ? accent : "";
+	const light = typeof accent === "string" ? "" : (accent.light ?? "");
+	const dark = typeof accent === "string" ? "" : (accent.dark ?? "");
+	const source = light || base || dark;
+	if (!source) return null;
+
+	return {
+		light: light || autoMix(source, "light"),
+		dark: dark || autoMix(source, "dark"),
+	};
 });
 
 /**
@@ -121,8 +144,14 @@ const panes = [
 ];
 </script>
 
-<div class="music-host" style:--music-accent={accent || "var(--primary)"}>
-	<div class="card-base music-stage">
+<div
+	class="music-host"
+	style:--music-accent-light={accentPair?.light}
+	style:--music-accent-dark={accentPair?.dark}
+	style:--music-accent-strong-light={accentPair?.light}
+	style:--music-accent-strong-dark={accentPair?.dark}
+>
+	<div class="card-base music-stage" data-accent={accentPair ? "true" : undefined}>
 		<!-- 节拍光晕：铺在卡片左右内边缘，位于内容之下；默认关 -->
 		{#if glowOn}
 			<StageGlow {kiai} {effects} />
@@ -203,18 +232,28 @@ const panes = [
 		/* 歌词行按距离衰减的步长：亮色底上透明度下降带来的观感变化更明显，
 		   深色底上同样的透明度仍显得很亮，所以两种模式取不同步长 */
 		--music-lyric-distance-step: 0.15;
+		/* 单曲主题色按模式取值；没写 theme.accent 时回退到站点主题色 */
+		--music-accent: var(--music-accent-light, var(--primary));
 		--music-accent-ink: #fff;
-		/* 歌词当前行用这个：主题色在浅色底上偏淡，混一点深色提对比 */
-		--music-accent-strong: color-mix(in oklab, var(--music-accent) 92%, #111);
+		/* 歌词当前行用这个：单曲配置了 accent 时与 accent 同值（已经是按模式校正过的颜色），
+		   否则沿用「站点主题色在浅色底上混深一点」的老规则 */
+		--music-accent-strong: var(
+			--music-accent-strong-light,
+			color-mix(in oklab, var(--primary) 92%, #111)
+		);
 	}
 
 	:global(.dark) .music-host {
 		--music-ink: rgb(255 255 255 / 0.94);
-		--music-lyric-unsung: oklch(0.78 0 0);
+		--music-lyric-unsung: oklch(0.72 0 0);
 		/* 深色底上需要更陡的衰减，远处行才会真正"退下去" */
 		--music-lyric-distance-step: 0.2;
+		--music-accent: var(--music-accent-dark, var(--primary));
 		--music-accent-ink: rgb(0 0 0 / 0.75);
-		--music-accent-strong: color-mix(in oklab, var(--music-accent) 88%, #fff);
+		--music-accent-strong: var(
+			--music-accent-strong-dark,
+			color-mix(in oklab, var(--primary) 88%, #fff)
+		);
 	}
 
 	/* 光晕和节拍环的定位祖先必须是这张卡片本身：不加 position 的话，
@@ -222,6 +261,29 @@ const panes = [
 	   竖向就会跨到下面那张介绍卡上。 */
 	.music-stage {
 		position: relative;
+	}
+
+	/* 显式配置了 theme.accent 时，舞台卡背景跟着歌曲色相走（没配就保持站点默认）。
+	   只换色相：明度 / 彩度沿用全站卡片的深淡两档
+	   （浅色 oklch(1 0.01 h)、深色 oklch(0.23 0.015 h)，见 variables.styl 的 --card-bg），
+	   半透明壁纸模式用同一个色相替换 --card-bg-transparent，透明度和全站一致。
+	   相对颜色语法不支持的浏览器保持默认背景（整块不生效，不会写坏变量）。 */
+	@supports (color: oklch(from red 1 0 0)) {
+		.music-stage[data-accent] {
+			--card-bg: oklch(from var(--music-accent) 1 0.01 h);
+			--card-bg-transparent: oklch(
+				from var(--music-accent) 1 0.01 h /
+					var(--card-transparent-opacity, 0.6)
+			);
+		}
+
+		:global(.dark) .music-stage[data-accent] {
+			--card-bg: oklch(from var(--music-accent) 0.23 0.015 h);
+			--card-bg-transparent: oklch(
+				from var(--music-accent) 0.23 0.015 h /
+					var(--card-transparent-opacity, 0.6)
+			);
+		}
 	}
 
 	/* 左上角的可视化簇。横排 / 竖排各一个理由：

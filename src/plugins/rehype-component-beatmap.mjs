@@ -1,8 +1,8 @@
 /// <reference types="mdast" />
 import { h } from "hastscript";
 import {
-	difficultyColour,
-	difficultyTextColour,
+	difficultyColor,
+	difficultyTextColor,
 } from "../components/pages/osu/score-visuals.ts";
 import beatmapCardData from "../constants/beatmap-card-data.json" with {
 	type: "json",
@@ -206,7 +206,7 @@ function difficultyBar(diffs) {
 					list.map((diff) =>
 						h("span", {
 							class: "bm-diffbar-bar",
-							style: `background-color:${difficultyColour(diff.stars)};`,
+							style: `background-color:${difficultyColor(diff.stars)};`,
 						}),
 					),
 				),
@@ -229,7 +229,7 @@ function difficultyRow(diff) {
 			"span",
 			{
 				class: "bm-diff-star",
-				style: `background-color:${difficultyColour(diff.stars)};color:${difficultyTextColour(diff.stars)};`,
+				style: `background-color:${difficultyColor(diff.stars)};color:${difficultyTextColor(diff.stars)};`,
 			},
 			[svgEl([["path", { d: STAR_PATH, fill: "currentColor" }]]), starText],
 		),

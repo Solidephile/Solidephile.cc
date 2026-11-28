@@ -95,7 +95,7 @@ const credits = data.credits.map((credit) => {
 		/>
 
 		<!-- 延迟校准：设备输出延迟 + 手动补偿，调完立即生效 -->
-		<LatencyCard client:load accent={data.theme?.accent ?? ""} />
+		<LatencyCard client:load />
 
 		<!-- 介绍 + 制作信息：正文占主栏，信息表贴右侧，避免整卡只有两行正文显得空 -->
 		<div class="card-base p-5 sm:p-7">

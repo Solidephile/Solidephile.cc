@@ -17,8 +17,8 @@ import type { OsuScore, OsuScoreRank } from "@/types/osu";
 
 import { observeInView } from "./in-view";
 import {
-	difficultyColour,
-	difficultyTextColour,
+	difficultyColor,
+	difficultyTextColor,
 	type ModTone,
 	modTone,
 } from "./score-visuals";
@@ -95,8 +95,8 @@ const FALLBACK_RANK = { label: "?", style: "bg-neutral-400 text-white" };
 const rankView = $derived((score.rank && RANKS[score.rank]) || FALLBACK_RANK);
 
 // 星级胶囊：底色与文字色都走 osu-web 的难度色带，星级越高颜色越深
-let starBg = $derived(difficultyColour(score.stars));
-let starText = $derived(difficultyTextColour(score.stars));
+let starBg = $derived(difficultyColor(score.stars));
+let starText = $derived(difficultyTextColor(score.stars));
 
 // mod 胶囊配色：按「降低难度 / 提升难度 / 中性」分档，而不是每个 mod 一个品牌色。
 //

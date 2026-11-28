@@ -1,7 +1,13 @@
 <script lang="ts">
 import { flushSync, onDestroy, onMount } from "svelte";
 import StateMessage from "@/components/common/StateMessage.svelte";
-import { findActiveIndex, LYRIC_LEAD_MS, type LyricLine } from "@/utils/lrc";
+import {
+	findActiveIndex,
+	LYRIC_LEAD_MS,
+	type LyricLine,
+	type LyricSpan,
+} from "@/utils/lrc";
+import { paintGradients } from "@/utils/lyric-paint";
 import {
 	animateScrollTop,
 	cancelScrollTop,
@@ -83,6 +89,13 @@ const activeIndex = $derived(findActiveIndex(lines, lyricTime));
 /** 这一行是不是「逐字行」：至少两段且其中至少一段带 `<...>` 时间 */
 function hasWordTiming(line: LyricLine): boolean {
 	return line.spans.length > 1 && line.spans.some((span) => span.t !== null);
+}
+
+/** 译文的渲染片段：没写涂装时退化成一段纯文本，颜色跟随本行 */
+function translationSpansFor(line: LyricLine): LyricSpan[] {
+	const spans = line.translationSpans;
+	if (spans && spans.length > 0) return spans;
+	return [{ text: line.translation, lead: "", tail: "", t: null, color: "" }];
 }
 
 /**
@@ -179,6 +192,12 @@ onMount(() => {
 	}
 	if (readStored(TRANSLATION_KEY) === "0") showTranslation = false;
 	if (readStored(WORD_MODE_KEY) === "0") wordMode = false;
+
+	// 首次布局完成后再量一次；字体替换会改变行宽，加载完成时补量
+	requestAnimationFrame(() => measureAllPaint());
+	if (typeof document !== "undefined" && document.fonts) {
+		document.fonts.ready.then(() => measureAllPaint()).catch(() => {});
+	}
 });
 
 function setAlign(value: Align): void {
@@ -222,6 +241,10 @@ function toggleTranslation(): void {
 
 	// 再补齐当前行偏离中心的残余距离（通常为无，只有被夹到边界时才存在）
 	centerOn(index);
+
+	// 译文的 `.tr-text` 是这次新增 / 移除的，整行渐变需要重新量一次宽度与偏移；
+	// 等 DOM 更新后的下一帧再量
+	requestAnimationFrame(() => measureAllPaint());
 }
 
 /** 逐字填充开关：只影响填充与颜色的呈现，不改变布局，因此不需要重新居中 */
@@ -237,6 +260,8 @@ $effect(() => {
 
 	const observer = new ResizeObserver(() => {
 		gutter = Math.round(container.clientHeight / 2);
+		// 列宽变化会改变整行渐变的采样宽度
+		measureAllPaint();
 	});
 	observer.observe(container);
 
@@ -267,6 +292,58 @@ function centerOn(index: number): void {
 	growMs = scrollTweenDuration(target - container.scrollTop);
 
 	animateScrollTop(container, target);
+}
+
+/** 测量一行文字里的整行横向渐变（行宽 + 每段偏移） */
+function measurePaintText(text: HTMLElement): void {
+	const parts = [
+		...text.querySelectorAll<HTMLElement>(
+			'[data-paint="true"][data-paint-axis="x"][data-paint-scope="line"]',
+		),
+	];
+
+	for (const part of parts) part.style.removeProperty("--paint-x");
+	if (parts.length === 0) {
+		text.style.removeProperty("--paint-w");
+		return;
+	}
+
+	const rects = parts.map((part) => part.getBoundingClientRect());
+	const left = Math.min(...rects.map((rect) => rect.left));
+	const right = Math.max(...rects.map((rect) => rect.right));
+	if (right <= left) return;
+
+	text.style.setProperty("--paint-w", `${(right - left).toFixed(1)}px`);
+	parts.forEach((part, partIndex) => {
+		part.style.setProperty(
+			"--paint-x",
+			`${(rects[partIndex].left - left).toFixed(1)}px`,
+		);
+	});
+}
+
+/**
+ * 整行横向渐变的采样。
+ *
+ * 每个 span 是一段独立的背景盒子，要让整行看起来是一条连续渐变，
+ * 就得把「这一行文字的总宽度」和「每段在行内的水平偏移」交给 CSS：
+ *   background-size:    行宽 100%
+ *   background-position: -段偏移 0
+ * 只对「整行 + 横向」的涂装有效，其余情况默认铺满本段即可。
+ *
+ * 行宽只在字体加载完成、列宽变化时才会变，因此一次把所有行都量掉，
+ * 而不是切到哪行量哪行——进度条跳转后，前面的行同样是「已唱」，
+ * 没量过的行会退化成每段各自一条渐变，看起来像拼贴。
+ */
+function measureAllPaint(): void {
+	const container = box;
+	if (!container) return;
+
+	for (const text of container.querySelectorAll<HTMLElement>(
+		".text, .tr-text",
+	)) {
+		measurePaintText(text);
+	}
 }
 
 // 当前行或上下留白变化时重新居中
@@ -341,70 +418,134 @@ $effect(() => {
 					{@const isActive = index === currentIndex}
 					{@const sungAll = index < currentIndex}
 					{@const distance = Math.min(Math.abs(index - currentIndex), 5)}
+					{@const linePaint = line.paint ? paintGradients(line.paint) : null}
 					<!-- 只有已经过去的行才算全部唱完；未来的行保持未唱，否则它会在轮到之前先整行亮起 -->
 					<div
 						class="line"
 						data-index={index}
 						data-active={isActive}
-						data-tinted={line.color ? "true" : undefined}
+						data-paint={line.paint ? "true" : undefined}
 						style:--distance={distance}
 						style:--line-color={line.color || "var(--music-accent-strong)"}
+						style:--paint-light={linePaint?.light}
+						style:--paint-dark={linePaint?.dark}
 					>
 						<span class="text"
 							>{#each line.spans as span, spanIndex (spanIndex)}
 								{@const spanFill = spanFills[spanIndex]}
+								<!-- 颜色只属于「当前行」：过去 / 未来的行即使写了涂装也回到中性灰，
+								     与没写颜色的歌词完全一致，避免一行彩色一行灰地夹在一起 -->
+								{@const muted =
+									(span.paint !== undefined || line.paint !== undefined) &&
+									!isActive}
 								{@const fill = isActive
 									? (spanFill?.progress ?? 0)
 									: sungAll
 										? 1
 										: 0}
 								{@const tailFill = isActive ? (spanFill?.tail ?? 0) : fill}
-								{@const fillState =
-									fill >= 1 ? "sung" : fill <= 0 ? "unsung" : "filling"}
-								{@const tailState =
-									tailFill >= 1 ? "sung" : tailFill <= 0 ? "unsung" : "filling"}
+								{@const fillState = muted
+									? "unsung"
+									: fill >= 1
+										? "sung"
+										: fill <= 0
+											? "unsung"
+											: "filling"}
+								{@const tailState = muted
+									? "unsung"
+									: tailFill >= 1
+										? "sung"
+										: tailFill <= 0
+											? "unsung"
+											: "filling"}
 								<!-- 非逐字模式以整行为单位：行时间一到整行点亮，不再按段计时 -->
 								{@const lit = isActive ? lyricTime >= line.t : sungAll}
+								{@const spanPaint = span.paint}
+								{@const spanPaintStyles = spanPaint
+									? paintGradients(spanPaint)
+									: null}
+								<!-- 与整行相同的涂装直接继承行上的变量，避免每个 span 重复写两串渐变 -->
+								{@const ownPaint =
+									spanPaint !== undefined && spanPaint !== line.paint}
 								<!-- 空格与标点不进入正片的渐变盒子（见 lrc.ts 的 splitDeco）：
 								     前导装饰随段开始点亮，尾部装饰在段末独立扫过 -->
-								<span class="span" style:--span-color={span.color || "inherit"}
+								<span
+									class="span"
+									style:--span-color={span.color || "inherit"}
+									style:--paint-light={ownPaint ? spanPaintStyles?.light : undefined}
+									style:--paint-dark={ownPaint ? spanPaintStyles?.dark : undefined}
 									>{#if span.lead}<span
 											class="deco"
-											data-fill={wordMode
-												? fill > 0
-													? "sung"
-													: "unsung"
-												: lit
-													? "sung"
-													: "unsung"}>{span.lead}</span
+											data-paint={spanPaint ? "true" : undefined}
+											data-paint-axis={spanPaint?.axis}
+											data-paint-scope={spanPaint?.scope}
+											data-fill={muted
+												? "unsung"
+												: wordMode
+													? fill > 0
+														? "sung"
+														: "unsung"
+													: lit
+														? "sung"
+														: "unsung"}>{span.lead}</span
 										>{/if}<span
 										class="fill"
+										data-paint={spanPaint ? "true" : undefined}
+										data-paint-axis={spanPaint?.axis}
+										data-paint-scope={spanPaint?.scope}
 										style:--span-fill={wordMode
 											? `${(fill * 100).toFixed(2)}%`
 											: undefined}
-										data-fill={wordMode
-											? fillState
-											: lit
-												? "sung"
-												: "unsung"}>{span.text}</span
+										data-fill={muted
+											? "unsung"
+											: wordMode
+												? fillState
+												: lit
+													? "sung"
+													: "unsung"}>{span.text}</span
 									>{#if span.tail}<span
 											class="deco"
+											data-paint={spanPaint ? "true" : undefined}
+											data-paint-axis={spanPaint?.axis}
+											data-paint-scope={spanPaint?.scope}
 											style:--span-fill={wordMode
 												? `${(tailFill * 100).toFixed(2)}%`
 												: undefined}
-											data-fill={wordMode
-												? tailState
-												: lit
-													? "sung"
-													: "unsung"}>{span.tail}</span
+											data-fill={muted
+												? "unsung"
+												: wordMode
+													? tailState
+													: lit
+														? "sung"
+														: "unsung"}>{span.tail}</span
 										>{/if}</span
 								>
 							{/each}</span
 						>
 						{#if showTranslation && line.translation}
-							<!-- 译文没有逐字时间：行开始前与原文一样保持未唱灰，行开始后整体点亮 -->
+							<!-- 译文没有逐字时间：整行在行时间一起点亮。写 `{c:…}` 时按同样的
+							     语法分段上色；没写就继承原文的涂装（渐变）或主题色 -->
 							<span class="tr-text" data-sung={lyricTime >= line.t}
-								>{line.translation}</span
+								>{#each translationSpansFor(line) as trSpan, trIndex (trIndex)}
+									{@const trPaint = trSpan.paint ?? line.paint}
+									{@const trOwn =
+										trSpan.paint !== undefined && trSpan.paint !== line.paint}
+									{@const trStyles =
+										trOwn && trSpan.paint ? paintGradients(trSpan.paint) : null}
+									<span
+										class="fill"
+										data-paint={trPaint ? "true" : undefined}
+										data-paint-axis={trPaint?.axis}
+										data-paint-scope={trPaint?.scope}
+										style:--span-color={trSpan.color || "inherit"}
+										style:--paint-light={trStyles?.light}
+										style:--paint-dark={trStyles?.dark}
+										data-fill={isActive && lyricTime >= line.t
+											? "sung"
+											: "unsung"}
+										>{trSpan.lead}{trSpan.text}{trSpan.tail}</span
+									>
+								{/each}</span
 							>
 						{/if}
 					</div>
@@ -520,10 +661,8 @@ $effect(() => {
 		transform: scale(1.08);
 	}
 
-	/* 有自定义颜色的行即使不是当前行，也保留部分行色，便于辨认分段 */
-	.line[data-tinted="true"]:not([data-active="true"]) {
-		color: color-mix(in oklab, var(--line-color) 60%, var(--music-lyric-unsung));
-	}
+	/* 颜色只属于当前行：非当前行不保留任何自定义色，统一用未唱灰。
+	   （以前这里会给带颜色的行混 60% 行色，彩色歌词出现后与灰行夹在一起很跳） */
 
 	.text {
 		display: block;
@@ -565,6 +704,79 @@ $effect(() => {
 			currentColor calc(var(--span-fill) - var(--fill-edge)),
 			var(--unsung-color) calc(var(--span-fill) + var(--fill-edge))
 		);
+	}
+
+	/* 渐变涂装：同一段文字铺两层背景——上层是未唱灰的扫过遮罩，下层是颜色渐变。
+	   逐字进度只改上层停靠点，颜色本身不动。亮 / 暗两套颜色由行或段上的
+	   `--paint-light` / `--paint-dark` 提供，这里只按模式选用：不能写成
+	   `--paint: var(--paint-light)` 再靠继承，自定义属性在声明处就会解析，
+	   父级没有 `--paint-light` 时会直接失效 */
+	.fill[data-paint="true"][data-fill="sung"],
+	.deco[data-paint="true"][data-fill="sung"] {
+		-webkit-background-clip: text;
+		background-clip: text;
+		-webkit-text-fill-color: transparent;
+		background-image: var(--paint-light);
+		background-size: 100% 100%;
+		background-position: 0 0;
+		background-repeat: no-repeat;
+	}
+
+	/* 整行横向渐变：行宽与段偏移由 measureAllPaint 写进 `--paint-w` / `--paint-x`，
+	   让同一行的每一段都采样同一条渐变；其余涂装铺满本段即可 */
+	.fill[data-paint="true"][data-fill="sung"][data-paint-axis="x"][data-paint-scope="line"],
+	.deco[data-paint="true"][data-fill="sung"][data-paint-axis="x"][data-paint-scope="line"] {
+		background-size: var(--paint-w, 100%) 100%;
+		background-position: calc(-1 * var(--paint-x, 0px)) 0;
+	}
+
+	:global(.dark) .fill[data-paint="true"][data-fill="sung"],
+	:global(.dark) .deco[data-paint="true"][data-fill="sung"] {
+		background-image: var(--paint-dark);
+	}
+
+	.fill[data-paint="true"][data-fill="filling"],
+	.deco[data-paint="true"][data-fill="filling"] {
+		transition: none;
+		-webkit-background-clip: text;
+		background-clip: text;
+		-webkit-text-fill-color: transparent;
+		background-image:
+			linear-gradient(
+				to right,
+				transparent 0 calc(var(--span-fill) - var(--fill-edge)),
+				var(--unsung-color) calc(var(--span-fill) + var(--fill-edge))
+			),
+			var(--paint-light);
+		background-size:
+			100% 100%,
+			100% 100%;
+		background-position:
+			0 0,
+			0 0;
+		background-repeat: no-repeat;
+	}
+
+	/* 只对「整行 + 横向」的填充态换用测量值；段内 / 纵向涂装不受行宽影响 */
+	.fill[data-paint="true"][data-fill="filling"][data-paint-axis="x"][data-paint-scope="line"],
+	.deco[data-paint="true"][data-fill="filling"][data-paint-axis="x"][data-paint-scope="line"] {
+		background-size:
+			100% 100%,
+			var(--paint-w, 100%) 100%;
+		background-position:
+			0 0,
+			calc(-1 * var(--paint-x, 0px)) 0;
+	}
+
+	:global(.dark) .fill[data-paint="true"][data-fill="filling"],
+	:global(.dark) .deco[data-paint="true"][data-fill="filling"] {
+		background-image:
+			linear-gradient(
+				to right,
+				transparent 0 calc(var(--span-fill) - var(--fill-edge)),
+				var(--unsung-color) calc(var(--span-fill) + var(--fill-edge))
+			),
+			var(--paint-dark);
 	}
 
 	/* 翻译：同一句里贴着原文；没有翻译的行不会占位。

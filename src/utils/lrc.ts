@@ -11,7 +11,10 @@
  *                                        一段的结束时间（不写则按固定时长收尾）
  *   [mm:ss.xx]{c:#hex}彩色文字            {c:#hex} = 从这里开始换色，直到下一个
  *                                        {c:} 或行尾（不需要闭合标签）
- *   [mm:ss.xx]正文{tr:翻译}               {tr:…} = 整行翻译，渲染时会被摘除
+ *   [mm:ss.xx]{c:#a,#b}渐变             多色 = 渐变；前缀 y 纵向、s 只在本段，
+ *                                        竖线后是暗色模式的一套颜色
+ *   [mm:ss.xx]正文{tr:翻译}               {tr:…} = 整行翻译，渲染时会被摘除；
+ *                                        译文里可以再写 {c:…}，语法与正文相同
  *   [mm:ss.xx]{int:mm:ss.xx}              间奏声明：从行时间到 {int:…} 为止是间奏，
  *                                        解析时自动生成一行「• • •」（三个点依次扫过）；
  *                                        `int` 是 interlude 的缩写，也可写 interlude / intro
@@ -29,6 +32,35 @@
  * 再在渲染侧读取。
  */
 
+/**
+ * 渐变的一个停靠点。
+ *
+ * 颜色只接受十六进制与 `accent`（主题强调色）：前者由本地色域控制，
+ * 后者交给站点主题，避免歌词色与主题色完全脱节。
+ */
+export type LyricStop = {
+	/** 颜色：`#rgb` / `#rrggbb` / `#rrggbbaa`，或 `accent` */
+	color: string;
+	/** 在渐变里的位置（0..1）；null 表示按顺序均分 */
+	at: number | null;
+};
+
+/**
+ * 一段（或一行）文字的涂装。
+ *
+ * 1 个停靠点 = 纯色，≥2 个 = 渐变；暗色模式默认按同一套颜色自动推导，
+ * 也可以显式写第二套（`{c:亮|暗}`）。
+ */
+export type LyricPaint = {
+	stops: LyricStop[];
+	/** 渐变方向：x = 横向（默认），y = 纵向 */
+	axis: "x" | "y";
+	/** 渐变铺满整行（默认，跨段连续）还是只在当前段内 */
+	scope: "line" | "span";
+	/** 暗色模式专用的一套停靠点；null 表示自动推导 */
+	dark: LyricStop[] | null;
+};
+
 /** 一行歌词里的一段文字（逐字与换色的最小单元） */
 export type LyricSpan = {
 	/** 正片文字：参与逐字渐变的片段（空格与标点已拆到 lead、tail） */
@@ -44,6 +76,8 @@ export type LyricSpan = {
 	t: number | null;
 	/** 这一段自身的颜色（十六进制）；空串表示跟随行色或主题色 */
 	color: string;
+	/** 这一段的渐变压装；undefined 表示使用纯色 `color` 或主题色 */
+	paint?: LyricPaint;
 };
 
 export type LyricLine = {
@@ -59,8 +93,16 @@ export type LyricLine = {
 	text: string;
 	/** 翻译；空串表示没有 */
 	translation: string;
+	/**
+	 * 译文的逐段涂装（无逐字时间，整行一起点亮）。
+	 * 为空表示译文只有一行纯文本：跟随原文的涂装（行色 / 渐变）或主题色。
+	 * 译文里写 `{c:…}` 时按同样的语法拆段，可以只给某几个词上色。
+	 */
+	translationSpans?: LyricSpan[];
 	/** 整行颜色（行首第一个 {c:} 视为整行色）；空串表示使用主题色 */
 	color: string;
+	/** 整行的渐变压装（行首第一个 {c:}）；undefined 表示纯色或主题色 */
+	paint?: LyricPaint;
 	/** 逐字与换色片段，至少一段 */
 	spans: LyricSpan[];
 };
@@ -88,10 +130,10 @@ function toSeconds(minute: string, second: string, fraction?: string): number {
 	return Number.parseInt(minute, 10) * 60 + Number.parseInt(second, 10) + tail;
 }
 
-type Body = Omit<LyricLine, "t">;
-
 /** 一行解析结果：歌词正文之外，还可能带 `{int:…}` 声明的间奏结束时间 */
-type ParsedBody = Body & {
+type ParsedBody = Omit<LyricLine, "t" | "translationSpans"> & {
+	/** 译文的逐段涂装；没有译文时为空数组 */
+	translationSpans: LyricSpan[];
 	/** `{int:…}` 的结束时间（秒）；null 表示这一行不是间奏声明 */
 	interludeEnd: number | null;
 };
@@ -104,8 +146,12 @@ type Interlude = {
 	end: number;
 	/** 行色；空串 = 主题色 */
 	color: string;
+	/** 行渐变；undefined = 纯色 / 主题色 */
+	paint?: LyricPaint;
 	/** 译文（间奏行也可以带 `{tr:…}`）；空串表示没有 */
 	translation: string;
+	/** 译文的逐段涂装；为空表示跟随行色 */
+	translationSpans?: LyricSpan[];
 };
 
 /** 一行间奏显示几个点：与手写的 intro 行一致 */
@@ -161,7 +207,9 @@ function makeInterludeLine({
 	start,
 	end,
 	color,
+	paint,
 	translation,
+	translationSpans,
 }: Interlude): LyricLine {
 	const step = (end - start) / INTERLUDE_DOTS;
 	const spans: LyricSpan[] = [];
@@ -174,6 +222,7 @@ function makeInterludeLine({
 			tail: "",
 			t: start + i * step,
 			color,
+			paint,
 		});
 	}
 
@@ -182,17 +231,176 @@ function makeInterludeLine({
 		end,
 		text: spans.map((span) => span.lead + span.text + span.tail).join(""),
 		translation,
+		translationSpans,
 		color,
+		paint,
 		spans,
 	};
+}
+
+/**
+ * 解析 `{c:…}` 的值。
+ *
+ * 语法：`[方向] [范围] 颜色[,颜色…] [| 暗色模式颜色[,颜色…]]`
+ *
+ *   - 方向：`x` / `h` 横向（默认），`y` / `v` 纵向；
+ *   - 范围：`l` / `line` 整行（默认），`s` / `span` 只在本段；
+ *   - 颜色：`#rgb` / `#rrggbb` / `#rrggbbaa`，或 `accent`（主题强调色）；
+ *     每个颜色可以带 `@0.3` 形式的位置，不写则均分；
+ *   - `|` 之后是暗色模式专用的一套颜色，不写则由渲染侧自动推导。
+ *
+ * 返回 null 表示这不是一个合法的涂装值，调用方按「原样颜色字符串」处理，
+ * 以兼容以前随手写进去的任意 CSS 颜色。
+ */
+function parsePaint(raw: string): LyricPaint | null {
+	const value = raw.trim();
+	if (!value) return null;
+
+	const bar = value.indexOf("|");
+	const lightRaw = bar >= 0 ? value.slice(0, bar) : value;
+	const darkRaw = bar >= 0 ? value.slice(bar + 1) : null;
+
+	let axis: LyricPaint["axis"] = "x";
+	let scope: LyricPaint["scope"] = "line";
+
+	const tokens = lightRaw.trim().split(/\s+/);
+	let index = 0;
+	for (; index < tokens.length; index += 1) {
+		const token = tokens[index].toLowerCase();
+		if (token === "x" || token === "h") axis = "x";
+		else if (token === "y" || token === "v") axis = "y";
+		else if (token === "l" || token === "line") scope = "line";
+		else if (token === "s" || token === "span") scope = "span";
+		else break;
+	}
+
+	// 方向与范围之后剩下的就是颜色表；允许写成 `#a, #b`（逗号后带空格）
+	const stops = parseStops(tokens.slice(index).join(""));
+	if (!stops) return null;
+
+	const dark = darkRaw === null ? null : parseStops(darkRaw);
+	if (darkRaw !== null && !dark) return null;
+
+	return { stops, axis, scope, dark };
+}
+
+/** 颜色表：逗号分隔，每项是 `颜色[@位置]` */
+const PAINT_COLOR_RE =
+	/^(#(?:[0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})|accent)(?:@(\d*\.?\d+))?$/i;
+
+function parseStops(raw: string): LyricStop[] | null {
+	const stops: LyricStop[] = [];
+
+	for (const part of raw.split(",")) {
+		const text = part.trim();
+		if (!text) continue;
+
+		const match = PAINT_COLOR_RE.exec(text);
+		if (!match) return null;
+
+		const token = match[1].toLowerCase();
+		const color =
+			token === "accent"
+				? // 主题强调色自带亮暗两套；放在导航栏播放器里时回退到站点主色
+					"var(--music-accent-strong, var(--primary))"
+				: token;
+
+		let at: number | null = null;
+		if (match[2] !== undefined) {
+			const parsed = Number(match[2]);
+			if (!Number.isFinite(parsed)) return null;
+			at = Math.min(1, Math.max(0, parsed));
+		}
+
+		stops.push({ color, at });
+	}
+
+	return stops.length > 0 ? stops : null;
+}
+
+/** 读一个 `{c:…}` 值：合法涂装返回颜色 + paint，否则按旧的原始颜色字符串处理 */
+function readPaintValue(value: string): { color: string; paint?: LyricPaint } {
+	const paint = parsePaint(value);
+	return paint ? { color: paint.stops[0].color, paint } : { color: value };
+}
+
+/**
+ * 找到 `{…}` 标签的结尾下标。
+ *
+ * 允许内部再嵌一层 `{c:…}`——译文里的颜色写法就是 `{tr:正文{c:#f00}重点}`，
+ * 简单的 `indexOf("}")` 会停在里面那个 `}` 上，把译文截断。
+ * 找不到时返回 -1（调用方按普通文字处理）。
+ */
+function findTagEnd(raw: string, start: number): number {
+	let depth = 0;
+
+	for (let index = start; index < raw.length; index += 1) {
+		const char = raw[index];
+		if (char === "{") depth += 1;
+		else if (char === "}") {
+			depth -= 1;
+			if (depth === 0) return index;
+		}
+	}
+
+	return -1;
+}
+
+/**
+ * 解析译文里的 `{c:…}` 标记。
+ *
+ * 译文没有逐字时间，所以这里只需要颜色与涂装，`t` 一律为 null、不做
+ * 装饰拆分：整行译文在行开始时一起点亮。没有标记时就是一段纯文本。
+ */
+function parseTranslation(raw: string): LyricSpan[] {
+	const spans: LyricSpan[] = [];
+	let buffer = "";
+	let color = "";
+	let paint: LyricPaint | undefined;
+
+	const flush = (): void => {
+		if (!buffer) return;
+		spans.push({ text: buffer, lead: "", tail: "", t: null, color, paint });
+		buffer = "";
+	};
+
+	let index = 0;
+	while (index < raw.length) {
+		if (raw[index] === "{") {
+			const close = findTagEnd(raw, index);
+			if (close > index) {
+				const tag = raw.slice(index + 1, close).trim();
+				const cut = tag.indexOf(":");
+				const key = (cut >= 0 ? tag.slice(0, cut) : "").trim().toLowerCase();
+				const value = cut >= 0 ? tag.slice(cut + 1).trim() : "";
+
+				if (key === "c") {
+					flush();
+					const next = readPaintValue(value);
+					color = next.color;
+					paint = next.paint;
+					index = close + 1;
+					continue;
+				}
+			}
+		}
+
+		buffer += raw[index];
+		index += 1;
+	}
+
+	flush();
+	return spans;
 }
 
 /** 解析一行去掉时间标签之后的正文 */
 function parseBody(raw: string): ParsedBody {
 	const spans: LyricSpan[] = [];
-	let translation = "";
+	let translationRaw = "";
 	let lineColor = "";
+	let linePaint: LyricPaint | undefined;
 	let color = "";
+	let paint: LyricPaint | undefined;
 	/** 下一个 <time> 标记，只作用于紧随其后的那一段 */
 	let pendingTime: number | null = null;
 	let buffer = "";
@@ -201,7 +409,14 @@ function parseBody(raw: string): ParsedBody {
 
 	const flush = (): void => {
 		if (!buffer) return;
-		spans.push({ text: buffer, lead: "", tail: "", t: pendingTime, color });
+		spans.push({
+			text: buffer,
+			lead: "",
+			tail: "",
+			t: pendingTime,
+			color,
+			paint,
+		});
 		buffer = "";
 		pendingTime = null;
 	};
@@ -221,7 +436,7 @@ function parseBody(raw: string): ParsedBody {
 		}
 
 		if (char === "{") {
-			const close = raw.indexOf("}", index);
+			const close = findTagEnd(raw, index);
 			if (close > index) {
 				const tag = raw.slice(index + 1, close).trim();
 				const cut = tag.indexOf(":");
@@ -229,16 +444,23 @@ function parseBody(raw: string): ParsedBody {
 				const value = cut >= 0 ? tag.slice(cut + 1).trim() : "";
 
 				if (key === "tr") {
-					translation = translation ? `${translation} ${value}` : value;
+					translationRaw = translationRaw
+						? `${translationRaw} ${value}`
+						: value;
 					index = close + 1;
 					continue;
 				}
 
 				if (key === "c") {
 					flush();
-					color = value;
+					const next = readPaintValue(value);
+					color = next.color;
+					paint = next.paint;
 					// 出现在任何文字之前的第一个换色标记，同时当作整行色
-					if (!lineColor && spans.length === 0) lineColor = value;
+					if (!lineColor && spans.length === 0) {
+						lineColor = color;
+						linePaint = paint;
+					}
 					index = close + 1;
 					continue;
 				}
@@ -288,11 +510,21 @@ function parseBody(raw: string): ParsedBody {
 		span.tail = parts.tail;
 	}
 
+	// 译文里的 `{c:…}` 与正文同一套语法，但译文没有逐字时间：整行一起点亮
+	const translationSpans = translationRaw
+		? parseTranslation(translationRaw)
+		: [];
+	const translation = translationSpans
+		.map((span) => span.lead + span.text + span.tail)
+		.join("");
+
 	return {
 		end,
 		text: spans.map((span) => span.lead + span.text + span.tail).join(""),
 		translation,
+		translationSpans,
 		color: lineColor,
+		paint: linePaint,
 		spans,
 		interludeEnd,
 	};
@@ -339,7 +571,9 @@ export function parseLrc(raw: string): LyricLine[] {
 					start: times[0],
 					end: body.interludeEnd,
 					color: body.color,
+					paint: body.paint,
 					translation: body.translation,
+					translationSpans: body.translationSpans.map((s) => ({ ...s })),
 				});
 			}
 			continue;
@@ -353,7 +587,9 @@ export function parseLrc(raw: string): LyricLine[] {
 				end: body.end,
 				text: body.text,
 				translation: body.translation,
+				translationSpans: body.translationSpans.map((s) => ({ ...s })),
 				color: body.color,
+				paint: body.paint,
 				spans: body.spans.map((s) => ({ ...s })),
 			});
 		}
@@ -368,6 +604,8 @@ export function parseLrc(raw: string): LyricLine[] {
 		const sameTime = prev !== undefined && Math.abs(prev.t - line.t) < 0.001;
 		if (prev && sameTime && !prev.translation && line.text !== "") {
 			prev.translation = line.text;
+			// 双语 LRC 的第二行本身已经解析过颜色：直接拿来当译文的涂装
+			prev.translationSpans = line.spans.map((s) => ({ ...s, t: null }));
 			continue;
 		}
 		lines.push(line);

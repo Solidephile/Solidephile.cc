@@ -77,7 +77,8 @@ type MusicData = {
 	effects: number[][];
 	/** 页面主题：强调色 + 频谱覆写 */
 	theme?: {
-		accent: string;
+		/** 单色（两套模式都由它推导）或 { light, dark } 分别配置 */
+		accent: string | { light?: string; dark?: string };
 		spectrum?: {
 			enable?: boolean | undefined;
 			bars?: number | undefined;
@@ -224,13 +225,23 @@ const musicCollection: ContentCollection<MusicData> = defineCollection({
 		effects: z.array(z.array(z.number()).length(2)).optional().default([]),
 		/**
 		 * 页面主题。
-		 * accent：覆盖 `--music-accent`，不写就用全站主题色
+		 * accent：覆盖 `--music-accent`。可以写单个颜色（亮/暗都由它推导），
+		 * 也可以写 { light, dark } 分别指定；不写就用全站主题色
 		 * （卡片背景与其它卡片一致，不做 per-song 背景）。
 		 * spectrum：频谱的可选覆写，不写的字段用 `musicVisualizerConfig` 的默认值。
 		 */
 		theme: z
 			.object({
-				accent: z.string().optional().default(""),
+				accent: z
+					.union([
+						z.string(),
+						z.object({
+							light: z.string().optional(),
+							dark: z.string().optional(),
+						}),
+					])
+					.optional()
+					.default(""),
 				spectrum: z
 					.object({
 						enable: z.boolean().optional(),

@@ -84,14 +84,14 @@ function sampleRamp(
 }
 
 /** 星级胶囊的底色；< 0.1 星为灰、≥ 9 星为黑（与 osu-web 一致） */
-export function difficultyColour(stars: number): string {
+export function difficultyColor(stars: number): string {
 	if (stars < 0.1) return "#AAAAAA";
 	if (stars >= 9) return "#000000";
 	return sampleRamp(stars, DIFF_DOMAIN, DIFF_RANGE, "#000000");
 }
 
 /** 星级胶囊上的文字色：≥ 6.5 星起换成浅色带，保证在深底色上可读 */
-export function difficultyTextColour(stars: number): string {
+export function difficultyTextColor(stars: number): string {
 	if (stars < 6.5) return "#000000";
 	if (stars < 9) return "#F6F05C";
 	if (stars >= 12.4) return "#E4E2FF";
