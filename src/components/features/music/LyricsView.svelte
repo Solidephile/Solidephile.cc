@@ -424,7 +424,6 @@ $effect(() => {
 						class="line"
 						data-index={index}
 						data-active={isActive}
-						data-paint={line.paint ? "true" : undefined}
 						style:--distance={distance}
 						style:--line-color={line.color || "var(--music-accent-strong)"}
 						style:--paint-light={linePaint?.light}
@@ -537,7 +536,6 @@ $effect(() => {
 										data-paint={trPaint ? "true" : undefined}
 										data-paint-axis={trPaint?.axis}
 										data-paint-scope={trPaint?.scope}
-										style:--span-color={trSpan.color || "inherit"}
 										style:--paint-light={trStyles?.light}
 										style:--paint-dark={trStyles?.dark}
 										data-fill={isActive && lyricTime >= line.t

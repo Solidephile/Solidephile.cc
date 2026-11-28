@@ -444,14 +444,19 @@ const managerConfigStr = JSON.stringify({
         if (isLrcUrl) {
             state.lrcStatus = 'loading';
             emit('fm:lyrics', { lyrics: [], status: 'loading' });
+            // 记住发起时的曲目序号：网络慢时旧的歌词请求可能在新曲目加载之后才返回，
+            // 不加这道校验会把上一首的歌词写到当前曲目上
+            var ver = loadVersion;
             fetch(track.lrc)
                 .then(function (r) { return r.text(); })
                 .then(function (text) {
+                    if (ver !== loadVersion) return;
                     state.lrcRaw = text;
                     state.lrcStatus = 'loaded';
                     emit('fm:lyrics-raw', { raw: text });
                 })
                 .catch(function () {
+                    if (ver !== loadVersion) return;
                     state.lrcRaw = '';
                     state.lrcStatus = 'failed';
                     emit('fm:lyrics', { lyrics: [], status: 'failed' });

@@ -296,22 +296,14 @@ function playMetingRow(entry: MusicListEntry, index: number): void {
 	}
 
 	/* 两档主题色底色：hover = 很淡的一层，当前曲目 = 再浓一档。
-	   用 color-mix 叠在卡片底色上，白天/黑夜自动跟随（--primary 两套主题各有一版）
+	   用 color-mix 叠在卡片底色上，白天/黑夜都跟着 --primary 走，不需要额外的深色规则。
 	   顺序：当前曲目的规则放在 hover 之后，正在播放的那一行（已经不可点）
-	   不会被 hover 冲淡；深色那两条同理，都放最后。 */
+	   不会被 hover 冲淡。 */
 	.row:hover {
 		background-color: color-mix(in oklab, var(--primary) 6%, transparent);
 	}
 
 	.row[data-active="true"] {
-		background-color: color-mix(in oklab, var(--primary) 13%, transparent);
-	}
-
-	:global(.dark) .row:hover {
-		background-color: color-mix(in oklab, var(--primary) 6%, transparent);
-	}
-
-	:global(.dark) .row[data-active="true"] {
 		background-color: color-mix(in oklab, var(--primary) 13%, transparent);
 	}
 

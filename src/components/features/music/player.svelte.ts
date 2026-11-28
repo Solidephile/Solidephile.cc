@@ -88,6 +88,12 @@ type ManagerState = {
 	lrcRaw?: string;
 };
 
+/**
+ * 引擎公开的 API 形状（`window.__musicManager`）。
+ *
+ * 这是全站唯一一份：`MusicManager.astro` 是 is:inline 脚本，没法 import 类型，
+ * 所以边界上靠这里约束，不要再往 `global.d.ts` 里抄一份（以前那份已经和引擎脱节）。
+ */
 type MusicManagerApi = {
 	init(): Promise<void>;
 	setPlaylist(
@@ -802,6 +808,11 @@ export const player = {
 			latencyMeasured = true;
 			latencySource = "measured";
 			writeStored(LATENCY_KEY, String(next));
+		} else {
+			// 归零同时作废缓存：否则下次进入页面会把旧测量值又读回来
+			latencyMeasured = false;
+			latencySource = "none";
+			removeStored(LATENCY_KEY);
 		}
 		if (element) settleTime();
 	},

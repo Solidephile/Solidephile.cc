@@ -71,7 +71,7 @@ type MusicData = {
 	/** 手动排序号（越小越前）；不写就排在手动排过序的曲目之后 */
 	order?: number;
 	credits: string[];
-	/** kiai 区间（秒）：这段时间光晕每拍闪一次、左右交替（非 kiai 是每 4 拍两侧同时） */
+	/** kiai 区间（秒）：这段时间光晕每拍闪一次、左右交替（非 kiai 按 `NORMAL_BEATS` 的间隔两侧同闪） */
 	kiai: number[][];
 	/** 特效区间（秒）：只在这些区间内闪，按「触发的那一拍」判定，边界拍也算 */
 	effects: number[][];
@@ -215,7 +215,7 @@ const musicCollection: ContentCollection<MusicData> = defineCollection({
 		order: z.number().optional(),
 		/** 版权行（作词/作曲/编曲…） */
 		credits: z.array(z.string()).optional().default([]),
-		/** kiai 区间（秒）：这段时间左右光晕每拍交替闪（非 kiai 是每 4 拍两侧同时） */
+		/** kiai 区间（秒）：这段时间左右光晕每拍交替闪（非 kiai 按 `NORMAL_BEATS` 的间隔两侧同闪） */
 		kiai: z.array(z.array(z.number()).length(2)).optional().default([]),
 		/**
 		 * 特效区间（秒）：只在这几段里闪，区间外节拍环不亮格、光晕不闪。

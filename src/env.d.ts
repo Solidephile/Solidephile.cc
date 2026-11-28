@@ -44,7 +44,7 @@ declare global {
 		// biome-ignore lint/suspicious/noExplicitAny: External library without types
 		spine: any;
 		closeAnnouncement: () => void;
-		// __musicManager type is defined in global.d.ts
+		// the __musicManager engine API type lives in src/components/features/music/player.svelte.ts
 		semifullScrollHandler?: (() => void) | undefined;
 		initSemifullScrollDetection?: () => void;
 	}

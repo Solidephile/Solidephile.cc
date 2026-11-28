@@ -144,7 +144,7 @@ const viewConfigStr = JSON.stringify({
             titleRetries: 0,
             resizeTimer: 0,
             destroyed: false,
-            /** 控制器解析好的结构化歌词（{ t, text, translation, color, spans }） */
+            /** 控制器解析好的结构化歌词；抽屉只用 t / text / translation，颜色统一走主题色 */
             lyrics: [],
             currentLrcIndex: -1,
             /** 歌词时钟：timeupdate 每 ~250ms 才来一次，靠它插值出连续时间 */
@@ -613,7 +613,8 @@ const viewConfigStr = JSON.stringify({
 
         /**
          * 渲染结构化歌词（解析在页面控制器里做，见 player.svelte.ts）。
-         * 每行 = 原文（保留 {c:} 的行内颜色）+ 可选的翻译小字；点一行跳到那一句。
+         * 每行 = 原文 + 可选的翻译小字；抽屉不消费 `{c:…}` 的颜色，统一用主题色
+         * （当前行强调色、其余中性灰），自定义色只属于单曲页。
          */
         function renderLyricsUI(lyrics, status) {
             local.lyrics = Array.isArray(lyrics) ? lyrics : [];
@@ -638,19 +639,11 @@ const viewConfigStr = JSON.stringify({
                 row.dataset.index = index;
                 row.setAttribute('role', 'option');
                 row.setAttribute('aria-label', line.translation ? line.text + ' · ' + line.translation : line.text);
-                if (line.color) row.dataset.lineColor = line.color;
 
                 var text = document.createElement('span');
                 text.className = 'lrc-text block';
-                var spans = line.spans && line.spans.length ? line.spans : [{ text: line.text, color: '' }];
-                spans.forEach(function (span) {
-                    var part = document.createElement('span');
-                    // 空格 / 标点在解析时被拆到 lead、tail（它们不参与单曲页的渐变动画，
-                    // 但这里是纯文本，要原样拼回去）
-                    part.textContent = (span.lead || '') + span.text + (span.tail || '');
-                    if (span.color) part.style.color = span.color;
-                    text.appendChild(part);
-                });
+                // `line.text` 已经是去掉所有标记（逐字时间、{c:}、{tr:}）的纯文本
+                text.textContent = line.text;
                 row.appendChild(text);
 
                 if (line.translation) {
@@ -813,10 +806,6 @@ const viewConfigStr = JSON.stringify({
                 line.classList.toggle('text-sm', !active);
                 // 非当前行按距离淡出（和单曲页一致）；当前行保持不透明
                 line.style.opacity = active ? '1' : String(Math.max(0.25, 1 - distance * 0.15));
-
-                // 行内 {c:} 颜色只作用于非当前行：当前行统一用强调色
-                var text = line.querySelector('.lrc-text');
-                if (text) text.style.color = active ? '' : (line.dataset.lineColor || '');
             });
 
             // Auto-scroll unless user is scrolling

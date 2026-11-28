@@ -17,14 +17,17 @@ import { player } from "./player.svelte";
  *
  * 用 canvas 而不是一堆 DOM 元素：每帧改几十个 div 的 height 会触发布局重排，
  * 手机上会掉帧；canvas 一次重绘几乎没有成本。
+ *
+ * props 的默认值与 `musicVisualizerConfig` 保持一致：单曲页总会把完整配置展开传进来，
+ * 默认值只在「单独使用 `<Spectrum />`」时生效，两套数值不一致会让人以为改配置没生效。
  */
 let {
 	bars = 32,
-	height = 32,
+	height = 48,
 	color = "",
-	smoothing = 0.8,
-	peakDecay = 0.012,
-	floor = 0.25,
+	smoothing = 0.05,
+	peakDecay = 0.02,
+	floor = 0.05,
 	curve = 1.8,
 	fftSize = 4096,
 	reflect = 0.4,

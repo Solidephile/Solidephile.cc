@@ -47,7 +47,7 @@ let {
 	accent?: MusicAccent;
 	/** frontmatter 里的频谱覆写（只写想改的字段，其余用全局默认） */
 	spectrum?: Partial<MusicVisualizerConfig>;
-	/** kiai 区间（秒）：这段时间光晕每拍闪一次、左右交替（非 kiai 是每 4 拍两侧同时） */
+	/** kiai 区间（秒）：这段时间光晕每拍闪一次、左右交替（非 kiai 按 `NORMAL_BEATS` 的间隔两侧同闪） */
 	kiai?: number[][];
 	/** 特效区间（秒）：只在这几段里闪，按触发的那一拍判定，空数组表示全曲 */
 	effects?: number[][];
