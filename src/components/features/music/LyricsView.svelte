@@ -25,7 +25,7 @@ import { player } from "./player.svelte";
  *
  * 数据流：
  *   `lrc.ts` 解析出的行 → 按播放时间定位当前行 → 当前行内按段计算填充进度
- *   → 渲染逐字渐变与尾部标点 → 将当前行滚入可视区域中央。
+ *   → 按实测字宽把进度分给正片与标点 → 渲染逐字渐变 → 将当前行滚入可视区域中央。
  *
  * 时间基准：
  *   歌词相关的判断统一读取 `lyricTime`（播放时间加上 `LYRIC_LEAD_MS` 的感知提前量），
@@ -128,17 +128,102 @@ const UNTIMED_LINE_SWEEP_S = 0.6;
 const LAST_SPAN_SWEEP_S = 0.5;
 
 /**
- * 尾部装饰（行尾标点与空格）扫过所用的时间。
+ * 一段里「前导装饰 / 正片 / 后置装饰」的实际字宽（像素）。
  *
- * 装饰不参与正片的时间分配，只在整段末尾的一小段里独立扫过；
- * 因此标点不会在段末瞬间变色，也不会占用正片的渐变时间。
+ * 扫过按实际宽度推进：标点占自己宽度的比例、速度与正片一致；纯空格的宽度记 0，
+ * 不算进时间（空格看不见，算进去只会让相邻的字提前填完）。
  */
-const TAIL_SWEEP_S = 0.2;
+type SpanMetrics = {
+	lead: number;
+	core: number;
+	tail: number;
+};
+
+/**
+ * 当前行的字宽测量结果。
+ *
+ * 用 canvas 的 `measureText` 而不是量 DOM：不触发重排，也不受当前行缩放与
+ * 换行位置影响。只量当前行——其余行不参与逐字扫过。
+ *
+ * `line` 记下量的是哪一行：切行时 DOM 先更新、测量 effect 后跑，这一小段里
+ * 不能拿上一行的宽度去算新行（索引对得上但宽度是错的）。
+ */
+let spanMetrics = $state<{ line: number; items: SpanMetrics[] }>({
+	line: -1,
+	items: [],
+});
+
+/** 字体加载完成会改变量出来的宽度，这个计数变化时让测量重跑一遍 */
+let metricsEpoch = $state(0);
+
+let measureContext: CanvasRenderingContext2D | null = null;
+
+/** 用给定字体量一段文字的宽度（含空格的前进宽度） */
+function textWidth(font: string, text: string): number {
+	if (!text) return 0;
+	if (!measureContext) {
+		measureContext = document.createElement("canvas").getContext("2d");
+	}
+	if (!measureContext) return 0;
+	measureContext.font = font;
+	return measureContext.measureText(text).width;
+}
+
+// 切行、开关逐字、字体加载完成时重新量当前行：给 `spanFills` 提供字宽比例
+$effect(() => {
+	const index = currentIndex;
+	// 读一下就让字体更新成为依赖项
+	const epoch = metricsEpoch;
+	const word = wordMode;
+	const line = lines[index];
+	const container = box;
+
+	void epoch;
+
+	if (!line || !word || !container) {
+		spanMetrics = { line: index, items: [] };
+		return;
+	}
+
+	const text = container.querySelector<HTMLElement>(
+		`[data-index="${index}"] .text`,
+	);
+	if (!text) {
+		spanMetrics = { line: index, items: [] };
+		return;
+	}
+
+	const style = getComputedStyle(text);
+	const font = `${style.fontStyle} ${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
+
+	spanMetrics = {
+		line: index,
+		items: line.spans.map((span) => ({
+			lead: span.lead.trim() ? textWidth(font, span.lead) : 0,
+			core: textWidth(font, span.text),
+			tail: span.tail.trim() ? textWidth(font, span.tail) : 0,
+		})),
+	};
+});
+
+/** 把进度夹到 0..1 */
+function clamp01(value: number): number {
+	return Math.min(1, Math.max(0, value));
+}
+
+/** 进度 → 填充状态（CSS 用） */
+function fillStateOf(progress: number): "sung" | "unsung" | "filling" {
+	if (progress >= 1) return "sung";
+	if (progress <= 0) return "unsung";
+	return "filling";
+}
 
 /** 当前行一段的填充进度 */
 type SpanFill = {
-	/** 正片填充进度 */
-	progress: number;
+	/** 前导装饰的局部填充进度 */
+	lead: number;
+	/** 正片的填充进度 */
+	core: number;
 	/** 尾部装饰的局部填充进度 */
 	tail: number;
 };
@@ -150,7 +235,8 @@ type SpanFill = {
  * 最后一段优先使用行尾单独写的时间戳作为终点，没有则按固定时长收尾；
  * 整行没有逐字时间时只有一段，从行时间开始扫过。
  *
- * `tail` 是行尾装饰的局部进度：正片走完整段时，装饰在段尾那一小段内扫过。
+ * 段内再按实测字宽把进度分给「装饰 / 正片 / 装饰」三块：同一时刻扫过的是同一个
+ * 宽度位置，所以标点跟着歌词一起渐变，不会再自己扫一遍。
  */
 const spanFills = $derived.by<SpanFill[]>(() => {
 	const line = lines[currentIndex];
@@ -169,13 +255,25 @@ const spanFills = $derived.by<SpanFill[]>(() => {
 					? line.end
 					: start + fallback;
 		const duration = Math.max(end - start, 0.001);
-		// 段比扫过窗口还短时，整个段都属于尾部装饰
-		const sweep = Math.min(TAIL_SWEEP_S, duration);
-		const tail = (lyricTime - (end - sweep)) / sweep;
+		const progress = clamp01((lyricTime - start) / duration);
+
+		const metrics =
+			spanMetrics.line === currentIndex ? spanMetrics.items[index] : undefined;
+		const lead = metrics?.lead ?? 0;
+		const core = metrics?.core ?? 0;
+		const tail = metrics?.tail ?? 0;
+		const total = lead + core + tail;
+
+		// 还没量到宽度（首帧 / 拿不到 canvas）时退回「整段同一个进度」：
+		// 与测量后的差别只有标点那一小段，切行时看不出来
+		if (total <= 0) return { lead: progress, core: progress, tail: progress };
+
+		const at = progress * total;
 
 		return {
-			progress: Math.min(1, Math.max(0, (lyricTime - start) / duration)),
-			tail: Math.min(1, Math.max(0, tail)),
+			lead: lead > 0 ? clamp01(at / lead) : 1,
+			core: core > 0 ? clamp01((at - lead) / core) : 1,
+			tail: tail > 0 ? clamp01((at - lead - core) / tail) : 1,
 		};
 	});
 });
@@ -196,7 +294,13 @@ onMount(() => {
 	// 首次布局完成后再量一次；字体替换会改变行宽，加载完成时补量
 	requestAnimationFrame(() => measureAllPaint());
 	if (typeof document !== "undefined" && document.fonts) {
-		document.fonts.ready.then(() => measureAllPaint()).catch(() => {});
+		document.fonts.ready
+			.then(() => {
+				measureAllPaint();
+				// 字体没加载完时量到的是回退字体的宽度，让逐字扫过的测量重跑一遍
+				metricsEpoch += 1;
+			})
+			.catch(() => {});
 	}
 });
 
@@ -355,6 +459,35 @@ $effect(() => {
 
 	centerOn(active);
 });
+
+/**
+ * 刚离开当前行的那一行。
+ *
+ * 渐变背景在未唱 / 非当前状态下不再绘制（否则灰字边缘会透出颜色），但要和
+ * 普通歌词一样淡到灰，所以离开后的 220ms 里给这一行补一段「渐变淡出」动画：
+ * 动画期间渐变还在、灰字同时淡入，动画结束时把渐变摘掉，剩下的就是纯灰。
+ * 只在真正发生「当前行 → 别的行」时加标记，首屏 / 重新挂载时不会闪。
+ */
+const LEAVE_FADE_MS = 220;
+let leavingIndex = $state(-1);
+let leaveTimer: ReturnType<typeof setTimeout> | undefined;
+let trackedIndex = -1;
+
+$effect(() => {
+	const next = currentIndex;
+	if (trackedIndex >= 0 && next !== trackedIndex) {
+		leavingIndex = trackedIndex;
+		if (leaveTimer) clearTimeout(leaveTimer);
+		leaveTimer = setTimeout(() => {
+			leavingIndex = -1;
+		}, LEAVE_FADE_MS);
+	}
+	trackedIndex = next;
+});
+
+onDestroy(() => {
+	if (leaveTimer) clearTimeout(leaveTimer);
+});
 </script>
 
 <div
@@ -424,6 +557,7 @@ $effect(() => {
 						class="line"
 						data-index={index}
 						data-active={isActive}
+						data-leaving={index === leavingIndex ? "true" : undefined}
 						style:--distance={distance}
 						style:--line-color={line.color || "var(--music-accent-strong)"}
 						style:--paint-light={linePaint?.light}
@@ -437,28 +571,22 @@ $effect(() => {
 								{@const muted =
 									(span.paint !== undefined || line.paint !== undefined) &&
 									!isActive}
-								{@const fill = isActive
-									? (spanFill?.progress ?? 0)
-									: sungAll
-										? 1
-										: 0}
-								{@const tailFill = isActive ? (spanFill?.tail ?? 0) : fill}
-								{@const fillState = muted
-									? "unsung"
-									: fill >= 1
-										? "sung"
-										: fill <= 0
-											? "unsung"
-											: "filling"}
-								{@const tailState = muted
-									? "unsung"
-									: tailFill >= 1
-										? "sung"
-										: tailFill <= 0
-											? "unsung"
-											: "filling"}
-								<!-- 非逐字模式以整行为单位：行时间一到整行点亮，不再按段计时 -->
-								{@const lit = isActive ? lyricTime >= line.t : sungAll}
+								<!-- 逐字模式才有扫过；关闭时整行在行时间一起点亮 -->
+								{@const sweeping = isActive && wordMode}
+								{@const coreFill = sweeping
+									? (spanFill?.core ?? 0)
+									: isActive
+										? lyricTime >= line.t
+											? 1
+											: 0
+										: sungAll
+											? 1
+											: 0}
+								{@const leadFill = sweeping ? (spanFill?.lead ?? 0) : coreFill}
+								{@const tailFill = sweeping ? (spanFill?.tail ?? 0) : coreFill}
+								{@const coreState = muted ? "unsung" : fillStateOf(coreFill)}
+								{@const leadState = muted ? "unsung" : fillStateOf(leadFill)}
+								{@const tailState = muted ? "unsung" : fillStateOf(tailFill)}
 								{@const spanPaint = span.paint}
 								{@const spanPaintStyles = spanPaint
 									? paintGradients(spanPaint)
@@ -466,8 +594,8 @@ $effect(() => {
 								<!-- 与整行相同的涂装直接继承行上的变量，避免每个 span 重复写两串渐变 -->
 								{@const ownPaint =
 									spanPaint !== undefined && spanPaint !== line.paint}
-								<!-- 空格与标点不进入正片的渐变盒子（见 lrc.ts 的 splitDeco）：
-								     前导装饰随段开始点亮，尾部装饰在段末独立扫过 -->
+								<!-- 空格与标点不并进正片的渐变盒子（见 lrc.ts 的 splitDeco），
+								     但共享同一段扫过进度：按实测字宽分给三块，标点跟着歌词一起走 -->
 								<span
 									class="span"
 									style:--span-color={span.color || "inherit"}
@@ -478,45 +606,28 @@ $effect(() => {
 											data-paint={spanPaint ? "true" : undefined}
 											data-paint-axis={spanPaint?.axis}
 											data-paint-scope={spanPaint?.scope}
-											data-fill={muted
-												? "unsung"
-												: wordMode
-													? fill > 0
-														? "sung"
-														: "unsung"
-													: lit
-														? "sung"
-														: "unsung"}>{span.lead}</span
+											style:--span-fill={sweeping
+												? `${(leadFill * 100).toFixed(2)}%`
+												: undefined}
+											data-fill={leadState}>{span.lead}</span
 										>{/if}<span
 										class="fill"
 										data-paint={spanPaint ? "true" : undefined}
 										data-paint-axis={spanPaint?.axis}
 										data-paint-scope={spanPaint?.scope}
-										style:--span-fill={wordMode
-											? `${(fill * 100).toFixed(2)}%`
+										style:--span-fill={sweeping
+											? `${(coreFill * 100).toFixed(2)}%`
 											: undefined}
-										data-fill={muted
-											? "unsung"
-											: wordMode
-												? fillState
-												: lit
-													? "sung"
-													: "unsung"}>{span.text}</span
+										data-fill={coreState}>{span.text}</span
 									>{#if span.tail}<span
 											class="deco"
 											data-paint={spanPaint ? "true" : undefined}
 											data-paint-axis={spanPaint?.axis}
 											data-paint-scope={spanPaint?.scope}
-											style:--span-fill={wordMode
+											style:--span-fill={sweeping
 												? `${(tailFill * 100).toFixed(2)}%`
 												: undefined}
-											data-fill={muted
-												? "unsung"
-												: wordMode
-													? tailState
-													: lit
-														? "sung"
-														: "unsung"}>{span.tail}</span
+											data-fill={tailState}>{span.tail}</span
 										>{/if}</span
 								>
 							{/each}</span
@@ -564,7 +675,17 @@ $effect(() => {
 		/* 未唱文字：与主题色同明度的中性灰（同不透明度，只靠色相区分），
 		   使一行内只有颜色差异、行与行之间只剩距离衰减 */
 		--unsung-base: var(--music-lyric-unsung);
-		--fill-edge: 0.35em;
+		/* 逐字扫过的软边：同时按 em 和百分比取小，窄字形（间奏的 `•`、标点）
+		   才不会整块落在软边里、永远填不满 */
+		--fill-edge: min(0.35em, 20%);
+	}
+
+	/* 渐变文字靠 background-clip 上色，本身没有实色；选中时必须由
+	   ::selection 补一个可读的颜色，否则只剩一块高亮矩形、文字看不见。
+	   （::selection 的 color 在 Chromium 里会盖过元素上的
+	   -webkit-text-fill-color: transparent，所以不需要改渐变规则） */
+	.lyrics-pane :global(::selection) {
+		color: var(--music-ink);
 	}
 
 	.scroller {
@@ -688,9 +809,11 @@ $effect(() => {
 	}
 
 	/* 正在填充：以渐变作为文字颜色，边缘保留软过渡以避免硬切。
-	   百分比基于元素自身宽度（空格与标点已拆为装饰，不计入正片时间），
+	   百分比基于元素自身宽度；装饰与正片共享同一段扫过进度，进度按实测字宽
+	   分配（见 `spanMetrics`），所以标点跟着歌词一起扫、速度一致，
 	   渐变末端使用未唱的中性灰，形成由灰到行色的扫过。
-	   尾部标点使用同一规则，仅将其填充进度换为自身的局部进度 */
+	   `--fill-edge` 同时按 em 与百分比取小：`•` 这类窄字形整块都落在软边里，
+	   只按 em 算的话永远填不满（换成已唱色的瞬间会「跳」一下）。 */
 	.fill[data-fill="filling"],
 	.deco[data-fill="filling"] {
 		transition: none;
@@ -704,41 +827,82 @@ $effect(() => {
 		);
 	}
 
-	/* 渐变涂装：同一段文字铺两层背景——上层是未唱灰的扫过遮罩，下层是颜色渐变。
-	   逐字进度只改上层停靠点，颜色本身不动。亮 / 暗两套颜色由行或段上的
-	   `--paint-light` / `--paint-dark` 提供，这里只按模式选用：不能写成
-	   `--paint: var(--paint-light)` 再靠继承，自定义属性在声明处就会解析，
-	   父级没有 `--paint-light` 时会直接失效 */
-	.fill[data-paint="true"][data-fill="sung"],
-	.deco[data-paint="true"][data-fill="sung"] {
+	/* 渐变涂装：当前行把渐变铺在文字上；未唱 / 非当前由下面的规则把背景摘掉，
+	   只留不透明的灰字（渐变留在灰字下面会从抗锯齿边缘透出颜色）。
+	   离开当前行的那一小段时间由 `[data-leaving]` 动画把渐变补回来做交叉淡出。
+	   亮 / 暗两套颜色由行或段上的 `--paint-light` / `--paint-dark` 提供：
+	   不能写成 `--paint: var(--paint-light)` 再靠继承，自定义属性在声明处
+	   就会解析，父级没有 `--paint-light` 时会直接失效 */
+	.fill[data-paint="true"],
+	.deco[data-paint="true"] {
 		-webkit-background-clip: text;
 		background-clip: text;
-		-webkit-text-fill-color: transparent;
 		background-image: var(--paint-light);
 		background-size: 100% 100%;
 		background-position: 0 0;
 		background-repeat: no-repeat;
+		color: transparent;
 	}
 
 	/* 整行横向渐变：行宽与段偏移由 measureAllPaint 写进 `--paint-w` / `--paint-x`，
 	   让同一行的每一段都采样同一条渐变；其余涂装铺满本段即可 */
-	.fill[data-paint="true"][data-fill="sung"][data-paint-axis="x"][data-paint-scope="line"],
-	.deco[data-paint="true"][data-fill="sung"][data-paint-axis="x"][data-paint-scope="line"] {
+	.fill[data-paint="true"][data-paint-axis="x"][data-paint-scope="line"],
+	.deco[data-paint="true"][data-paint-axis="x"][data-paint-scope="line"] {
 		background-size: var(--paint-w, 100%) 100%;
 		background-position: calc(-1 * var(--paint-x, 0px)) 0;
 	}
 
-	:global(.dark) .fill[data-paint="true"][data-fill="sung"],
-	:global(.dark) .deco[data-paint="true"][data-fill="sung"] {
+	:global(.dark) .fill[data-paint="true"],
+	:global(.dark) .deco[data-paint="true"] {
 		background-image: var(--paint-dark);
 	}
 
+	/* 未唱 / 非当前：不透明灰盖住（这时**不画**渐变，否则灰字边缘会透出一圈颜色）；
+	   离开当前行后的 220ms 由下面的 `[data-leaving]` 动画补一段渐变淡出，动画
+	   结束时渐变摘掉，剩下的就是纯灰 —— 和普通歌词的淡出观感一致 */
+	.fill[data-paint="true"][data-fill="unsung"],
+	.deco[data-paint="true"][data-fill="unsung"] {
+		color: var(--unsung-color);
+		background-image: none;
+	}
+
+	/* 刚离开当前行：动画期间保留渐变（灰字同时淡入），结束帧摘掉背景 */
+	.line[data-leaving="true"] .fill[data-paint="true"][data-fill="unsung"],
+	.line[data-leaving="true"] .deco[data-paint="true"][data-fill="unsung"] {
+		animation: lyric-paint-fadeout 180ms linear;
+	}
+
+	:global(.dark) .line[data-leaving="true"] .fill[data-paint="true"][data-fill="unsung"],
+	:global(.dark) .line[data-leaving="true"] .deco[data-paint="true"][data-fill="unsung"] {
+		animation: lyric-paint-fadeout-dark 180ms linear;
+	}
+
+	@keyframes lyric-paint-fadeout {
+		from,
+		99% {
+			background-image: var(--paint-light);
+		}
+		to {
+			background-image: none;
+		}
+	}
+
+	@keyframes lyric-paint-fadeout-dark {
+		from,
+		99% {
+			background-image: var(--paint-dark);
+		}
+		to {
+			background-image: none;
+		}
+	}
+
+	/* 逐字扫过：在渐变之上再盖一层灰，进度只动这一层。进入本态时 color 从灰
+	   直接切到透明，但这一层灰在 fill≈0 时整段盖住，看不到突兀的跳变 */
 	.fill[data-paint="true"][data-fill="filling"],
 	.deco[data-paint="true"][data-fill="filling"] {
 		transition: none;
-		-webkit-background-clip: text;
-		background-clip: text;
-		-webkit-text-fill-color: transparent;
+		color: transparent;
 		background-image:
 			linear-gradient(
 				to right,
@@ -752,7 +916,6 @@ $effect(() => {
 		background-position:
 			0 0,
 			0 0;
-		background-repeat: no-repeat;
 	}
 
 	/* 只对「整行 + 横向」的填充态换用测量值；段内 / 纵向涂装不受行宽影响 */

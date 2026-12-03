@@ -6,29 +6,33 @@ import { player } from "./player.svelte";
  * 四等分节拍环：一拍亮一格，从右上起顺时针。
  *
  * 几何全部由 `size` / `stroke` / `gap` 算出来，改参数不用手工调弧线。
- * 端点用平头（butt）：圆头会向两端各伸出半个线宽，把缝吃掉——「看不见空隙」
- * 就是这么来的，所以这里的 `gap` 就是肉眼看到的缝。
+ *
+ * 缝不是「把圆弧两端各缩一点角度」——那样两条边是两根半径，会在圆心相交，
+ * 看着是楔形的。这里四段都按整个象限画满，再用一个旋转的矩形遮罩把缝切出来：
+ * 矩形的两条长边平行，切出来的接缝边界才平行。`gap` 直接是缝宽（px）。
  *
  * 只在「换格」时才写 DOM，不做逐帧动画。
  */
 let {
 	size = 30,
 	stroke = 6,
-	gap = 6,
+	gap = 2,
 	effects = [],
 }: {
 	size?: number;
 	/** 环线宽度 */
 	stroke?: number;
-	/** 段与段之间的缝（度） */
+	/** 段与段之间的缝宽（px） */
 	gap?: number;
 	/** 特效区间（秒）：区间外不亮格；空数组表示全曲都亮 */
 	effects?: number[][];
 } = $props();
 
-const arcs = $derived.by(() => {
+const geometry = $derived.by(() => {
 	const center = size / 2;
 	const radius = Math.max(3, center - stroke / 2 - 1);
+	// 遮罩槽在径向上要比环线长，保证整条缝都被切干净
+	const reach = radius + stroke;
 
 	const pointAt = (deg: number): [number, number] => {
 		const rad = (deg * Math.PI) / 180;
@@ -43,10 +47,16 @@ const arcs = $derived.by(() => {
 		return `M${x0.toFixed(2)} ${y0.toFixed(2)}A${radius.toFixed(2)} ${radius.toFixed(2)} 0 0 1 ${x1.toFixed(2)} ${y1.toFixed(2)}`;
 	};
 
-	// 从「右上」开始顺时针：每一格占一个象限，两端各让出 gap/2
-	return [-1, 0, 1, 2].map((quadrant) =>
-		arc(quadrant * 90 + gap / 2, (quadrant + 1) * 90 - gap / 2),
-	);
+	return {
+		center,
+		reach,
+		// 从「右上」开始顺时针：每一格画满一个象限，缝交给遮罩
+		arcs: [-1, 0, 1, 2].map((quadrant) =>
+			arc(quadrant * 90, (quadrant + 1) * 90),
+		),
+		// 四个接缝的中心角度（右 / 下 / 左 / 上）
+		seams: [0, 90, 180, 270],
+	};
 });
 
 /** 当前亮第几格；没在播放、或当前拍的触发时刻不在特效区间内时 -1（全部熄灭） */
@@ -72,9 +82,35 @@ const active = $derived.by(() => {
 	style:--ring-size={`${size}px`}
 	style:--ring-stroke={`${stroke}px`}
 >
-	{#each arcs as path, index (index)}
-		<path d={path} data-active={active === index} />
-	{/each}
+	<defs>
+		<!-- 四条直边槽切出接缝：矩形长边平行，缝的两侧才是平行的 -->
+		<mask
+			id="beat-ring-seam-mask"
+			maskUnits="userSpaceOnUse"
+			x="0"
+			y="0"
+			width={size}
+			height={size}
+		>
+			<rect x="0" y="0" width={size} height={size} fill="white" />
+			{#each geometry.seams as angle (angle)}
+				<rect
+					x={geometry.center - gap / 2}
+					y={geometry.center - geometry.reach}
+					width={gap}
+					height={geometry.reach * 2}
+					fill="black"
+					transform={`rotate(${angle - 90} ${geometry.center} ${geometry.center})`}
+				/>
+			{/each}
+		</mask>
+	</defs>
+
+	<g mask="url(#beat-ring-seam-mask)">
+		{#each geometry.arcs as path, index (index)}
+			<path d={path} data-active={active === index} />
+		{/each}
+	</g>
 </svg>
 
 <style>

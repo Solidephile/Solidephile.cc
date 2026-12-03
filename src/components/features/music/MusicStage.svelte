@@ -263,6 +263,23 @@ const panes = [
 		position: relative;
 	}
 
+	/* 键盘焦点环跟随单曲主题色（全站基线在 main.css 的 @layer components 里
+	   用的是 --primary；那里是 layer，这里是无 layer，直接覆盖）。
+	   没配 theme.accent 时 --music-accent 本来就会回退到 --primary，行为不变；
+	   延迟校准卡片在 .music-stage 之外，仍然用站点主题色。 */
+	.music-stage
+		:global(
+			:where(
+					button,
+					input,
+					select,
+					textarea,
+					[tabindex]:not([tabindex="-1"])
+				):focus-visible
+		) {
+		outline-color: var(--music-accent);
+	}
+
 	/* 显式配置了 theme.accent 时，舞台卡背景跟着歌曲色相走（没配就保持站点默认）。
 	   只换色相：明度 / 彩度沿用全站卡片的深淡两档
 	   （浅色 oklch(1 0.01 h)、深色 oklch(0.23 0.015 h)，见 variables.styl 的 --card-bg），

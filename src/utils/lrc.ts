@@ -18,6 +18,9 @@
  *   [mm:ss.xx]{int:mm:ss.xx}              间奏声明：从行时间到 {int:…} 为止是间奏，
  *                                        解析时自动生成一行「• • •」（三个点依次扫过）；
  *                                        `int` 是 interlude 的缩写，也可写 interlude / intro
+ *   [def:名字=颜色]                       颜色变量（不是带时间戳的行）：亮暗两套用竖线
+ *                                        隔开，值可以写 {c:} 的完整语法；正文写
+ *                                        {c:$名字} 引用，改色只改这一行
  *
  * 另外两条容错：
  *   - 一行可以带多个行时间标签（副歌复用同一句），展开为多行；
@@ -25,8 +28,9 @@
  *
  * 分隔符同时接受 `.` 和 `:`（后者为老式写法），小数位位数不受限制，按位数换算。
  *
- * 段内的空格、标点与符号会拆到 `LyricSpan.lead` / `.tail`，不参与逐字渐变：
- * 渐变按段的宽度推进，装饰字符留在正片里会分走本该属于正片的时间。
+ * 段内的空格、标点与符号会拆到 `LyricSpan.lead` / `.tail`：渲染时它们与正片一起
+ * 扫过，但扫过的时间按实际字宽分配——标点占自己宽度的比例，纯空格宽度按 0 计，
+ * 所以 `ば　` 这类长音不会被段尾的空格拖慢（见 `LyricsView` 的 `spanMetrics`）。
  *
  * 新增其他文本样式时：给 `LyricSpan` 增加字段，在 `parseBody` 的标签分支里识别，
  * 再在渲染侧读取。
@@ -65,9 +69,9 @@ export type LyricPaint = {
 export type LyricSpan = {
 	/** 正片文字：参与逐字渐变的片段（空格与标点已拆到 lead、tail） */
 	text: string;
-	/** 段首的空格、标点与符号：照常渲染，但不占用渐变时间 */
+	/** 段首的空格、标点与符号：与正片一起扫过，时间按实际字宽分配（纯空格记 0） */
 	lead: string;
-	/** 段尾的空格、标点与符号：照常渲染，但不占用渐变时间 */
+	/** 段尾的空格、标点与符号：与正片一起扫过，时间按实际字宽分配（纯空格记 0） */
 	tail: string;
 	/**
 	 * 这一段开始唱的时间（秒）。
@@ -122,6 +126,26 @@ export const LYRIC_LEAD_MS = 300;
 const LINE_TAG_RE = /^\[(\d{1,3}):(\d{1,2})(?:[.:](\d{1,3}))?\]/;
 const WORD_TAG_RE = /^<(\d{1,3}):(\d{1,2})(?:[.:](\d{1,3}))?>/;
 
+/**
+ * 颜色变量声明行：`[def:名字=颜色]`。
+ *
+ * 写法与标准 LRC 的元数据标签一致（标准播放器同样会忽略它），所以可以放心放在
+ * 文件顶部。名字与颜色之间只用第一个 `=` 分隔，颜色本身可以含逗号、竖线与空格。
+ */
+const DEF_LINE_RE = /^\[def:([^=\]\s]+)=(.+)\]$/i;
+
+/** 颜色变量表：名字（小写）→ `{c:}` 值的原文 */
+type VariableMap = Map<string, string>;
+
+/** `{c:…}` 的整个颜色部分就是一个变量引用 */
+const VAR_WHOLE_RE = /^\$([^,\s|@]+)$/;
+
+/** 颜色表里的一项变量引用，可以带 `@位置` */
+const VAR_STOP_RE = /^\$([^,\s|@]+)(?:@(\d*\.?\d+))?$/;
+
+/** 变量当作单个颜色使用时的合法值 */
+const PLAIN_COLOR_RE = /^(#(?:[0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})|accent)$/i;
+
 function toSeconds(minute: string, second: string, fraction?: string): number {
 	const tail = fraction
 		? Number.parseInt(fraction, 10) / 10 ** fraction.length
@@ -163,9 +187,10 @@ const DECO_CHAR_RE = /[\s\p{P}\p{S}]/u;
 /**
  * 把一段文字拆为「前置装饰 / 正片 / 后置装饰」。
  *
- * 渲染侧只对正片做渐变填充，装饰字符不进入渐变盒子；否则渐变按段的宽度推进，
- * 正片后带全角空格或标点时，正片会提前填满、时间被装饰分走。
- * 装饰照常渲染，按段的状态整体点亮或扫过，但不占用正片的时间。
+ * 装饰字符不并进正片的渐变盒子：渲染侧按「正片 / 装饰」的实测宽度分配扫过时间，
+ * 标点占自己宽度的比例、速度与正片一致，纯空格宽度记 0 不占时间——所以
+ * `ば　` 这类长音不会被段尾的空格拖慢，`よ、` 的标点又能跟着一起扫过去。
+ * 拆不开的话，渐变按段的宽度推进，标点与空格会把本该属于正片的时间分走。
  */
 function splitDeco(raw: string): { lead: string; text: string; tail: string } {
 	const chars = [...raw];
@@ -245,40 +270,80 @@ function makeInterludeLine({
  *
  *   - 方向：`x` / `h` 横向（默认），`y` / `v` 纵向；
  *   - 范围：`l` / `line` 整行（默认），`s` / `span` 只在本段；
- *   - 颜色：`#rgb` / `#rrggbb` / `#rrggbbaa`，或 `accent`（主题强调色）；
- *     每个颜色可以带 `@0.3` 形式的位置，不写则均分；
+ *   - 颜色：`#rgb` / `#rrggbb` / `#rrggbbaa`、`accent`（主题强调色），
+ *     或 `$名字`（`[def:…]` 定义的颜色变量）；每个颜色可以带 `@0.3` 形式的位置，
+ *     不写则均分；
  *   - `|` 之后是暗色模式专用的一套颜色，不写则由渲染侧自动推导。
+ *
+ * 整个颜色部分只写一个 `$名字` 时，直接采用变量里存的那套涂装：变量可以存渐变、
+ * 也可以自带暗色那一套；此时写在它前面的方向 / 范围会覆盖变量自己的设定。
+ * 变量放进颜色表里（`$名字,#fff`）只能当**单色**用，渐变变量那样写不成立。
  *
  * 返回 null 表示这不是一个合法的涂装值，调用方按「原样颜色字符串」处理，
  * 以兼容以前随手写进去的任意 CSS 颜色。
  */
-function parsePaint(raw: string): LyricPaint | null {
+function parsePaint(
+	raw: string,
+	variables: VariableMap,
+	depth = 0,
+): LyricPaint | null {
 	const value = raw.trim();
 	if (!value) return null;
 
-	const bar = value.indexOf("|");
-	const lightRaw = bar >= 0 ? value.slice(0, bar) : value;
-	const darkRaw = bar >= 0 ? value.slice(bar + 1) : null;
-
 	let axis: LyricPaint["axis"] = "x";
 	let scope: LyricPaint["scope"] = "line";
+	/** 方向 / 范围是不是作者显式写的（引用变量时用来判断要不要覆盖） */
+	let axisGiven = false;
+	let scopeGiven = false;
 
-	const tokens = lightRaw.trim().split(/\s+/);
+	const tokens = value.split(/\s+/);
 	let index = 0;
 	for (; index < tokens.length; index += 1) {
 		const token = tokens[index].toLowerCase();
-		if (token === "x" || token === "h") axis = "x";
-		else if (token === "y" || token === "v") axis = "y";
-		else if (token === "l" || token === "line") scope = "line";
-		else if (token === "s" || token === "span") scope = "span";
-		else break;
+		if (token === "x" || token === "h") {
+			axis = "x";
+			axisGiven = true;
+		} else if (token === "y" || token === "v") {
+			axis = "y";
+			axisGiven = true;
+		} else if (token === "l" || token === "line") {
+			scope = "line";
+			scopeGiven = true;
+		} else if (token === "s" || token === "span") {
+			scope = "span";
+			scopeGiven = true;
+		} else break;
 	}
 
 	// 方向与范围之后剩下的就是颜色表；允许写成 `#a, #b`（逗号后带空格）
-	const stops = parseStops(tokens.slice(index).join(""));
+	const body = tokens.slice(index).join("");
+
+	// 整个颜色部分是一个变量：变量里可以存整套涂装
+	const whole = VAR_WHOLE_RE.exec(body);
+	if (whole) {
+		const stored = variables.get(whole[1].toLowerCase());
+		// 深度上限只防自引用 / 循环引用，正常的嵌套一两层就够
+		if (stored === undefined || depth >= 8) return null;
+
+		const paint = parsePaint(stored, variables, depth + 1);
+		if (!paint) return null;
+
+		return {
+			stops: paint.stops,
+			dark: paint.dark,
+			axis: axisGiven ? axis : paint.axis,
+			scope: scopeGiven ? scope : paint.scope,
+		};
+	}
+
+	const bar = body.indexOf("|");
+	const lightRaw = bar >= 0 ? body.slice(0, bar) : body;
+	const darkRaw = bar >= 0 ? body.slice(bar + 1) : null;
+
+	const stops = parseStops(lightRaw, variables);
 	if (!stops) return null;
 
-	const dark = darkRaw === null ? null : parseStops(darkRaw);
+	const dark = darkRaw === null ? null : parseStops(darkRaw, variables);
 	if (darkRaw !== null && !dark) return null;
 
 	return { stops, axis, scope, dark };
@@ -288,39 +353,69 @@ function parsePaint(raw: string): LyricPaint | null {
 const PAINT_COLOR_RE =
 	/^(#(?:[0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})|accent)(?:@(\d*\.?\d+))?$/i;
 
-function parseStops(raw: string): LyricStop[] | null {
+/** 规范颜色 token：`accent` 映射到主题强调色变量，十六进制统一转小写 */
+function toColor(token: string): string {
+	const value = token.toLowerCase();
+	return value === "accent"
+		? // 主题强调色自带亮暗两套；放在导航栏播放器里时回退到站点主色
+			"var(--music-accent-strong, var(--primary))"
+		: value;
+}
+
+/** 读 `@位置`；没写返回 null，按顺序均分 */
+function parseAt(raw: string | undefined): number | null {
+	if (raw === undefined) return null;
+	const value = Number(raw);
+	return Number.isFinite(value) ? Math.min(1, Math.max(0, value)) : null;
+}
+
+/**
+ * 把单个颜色变量解析成颜色字符串。
+ *
+ * 变量里可能存的是一整套渐变或带暗色的写法，那种值只能整体引用；放进颜色表里
+ * 当作一个停靠点不成立，这里返回 null 让调用方按「解析失败」处理。
+ */
+function plainVariableColor(
+	name: string,
+	variables: VariableMap,
+): string | null {
+	const stored = variables.get(name.toLowerCase());
+	if (stored === undefined) return null;
+
+	const match = PLAIN_COLOR_RE.exec(stored.trim());
+	return match ? toColor(match[1]) : null;
+}
+
+function parseStops(raw: string, variables: VariableMap): LyricStop[] | null {
 	const stops: LyricStop[] = [];
 
 	for (const part of raw.split(",")) {
 		const text = part.trim();
 		if (!text) continue;
 
+		const variable = VAR_STOP_RE.exec(text);
+		if (variable) {
+			const color = plainVariableColor(variable[1], variables);
+			if (color === null) return null;
+			stops.push({ color, at: parseAt(variable[2]) });
+			continue;
+		}
+
 		const match = PAINT_COLOR_RE.exec(text);
 		if (!match) return null;
 
-		const token = match[1].toLowerCase();
-		const color =
-			token === "accent"
-				? // 主题强调色自带亮暗两套；放在导航栏播放器里时回退到站点主色
-					"var(--music-accent-strong, var(--primary))"
-				: token;
-
-		let at: number | null = null;
-		if (match[2] !== undefined) {
-			const parsed = Number(match[2]);
-			if (!Number.isFinite(parsed)) return null;
-			at = Math.min(1, Math.max(0, parsed));
-		}
-
-		stops.push({ color, at });
+		stops.push({ color: toColor(match[1]), at: parseAt(match[2]) });
 	}
 
 	return stops.length > 0 ? stops : null;
 }
 
 /** 读一个 `{c:…}` 值：合法涂装返回颜色 + paint，否则按旧的原始颜色字符串处理 */
-function readPaintValue(value: string): { color: string; paint?: LyricPaint } {
-	const paint = parsePaint(value);
+function readPaintValue(
+	value: string,
+	variables: VariableMap,
+): { color: string; paint?: LyricPaint } {
+	const paint = parsePaint(value, variables);
 	return paint ? { color: paint.stops[0].color, paint } : { color: value };
 }
 
@@ -352,7 +447,7 @@ function findTagEnd(raw: string, start: number): number {
  * 译文没有逐字时间，所以这里只需要颜色与涂装，`t` 一律为 null、不做
  * 装饰拆分：整行译文在行开始时一起点亮。没有标记时就是一段纯文本。
  */
-function parseTranslation(raw: string): LyricSpan[] {
+function parseTranslation(raw: string, variables: VariableMap): LyricSpan[] {
 	const spans: LyricSpan[] = [];
 	let buffer = "";
 	let color = "";
@@ -376,7 +471,7 @@ function parseTranslation(raw: string): LyricSpan[] {
 
 				if (key === "c") {
 					flush();
-					const next = readPaintValue(value);
+					const next = readPaintValue(value, variables);
 					color = next.color;
 					paint = next.paint;
 					index = close + 1;
@@ -394,7 +489,7 @@ function parseTranslation(raw: string): LyricSpan[] {
 }
 
 /** 解析一行去掉时间标签之后的正文 */
-function parseBody(raw: string): ParsedBody {
+function parseBody(raw: string, variables: VariableMap): ParsedBody {
 	const spans: LyricSpan[] = [];
 	let translationRaw = "";
 	let lineColor = "";
@@ -453,7 +548,7 @@ function parseBody(raw: string): ParsedBody {
 
 				if (key === "c") {
 					flush();
-					const next = readPaintValue(value);
+					const next = readPaintValue(value, variables);
 					color = next.color;
 					paint = next.paint;
 					// 出现在任何文字之前的第一个换色标记，同时当作整行色
@@ -502,7 +597,8 @@ function parseBody(raw: string): ParsedBody {
 		last.text = last.text.replace(/\s+$/, "");
 	}
 
-	// 把空格 / 标点从「参与渐变的正片」里拆出去（渲染侧只让正片扫过）
+	// 把空格 / 标点从「参与渐变的正片」里拆出去：渲染时它们照常跟着扫过，但时间
+	// 按字宽分配——标点占自己宽度的比例，纯空格宽度记 0，不拖慢相邻文字
 	for (const span of spans) {
 		const parts = splitDeco(span.text);
 		span.lead = parts.lead;
@@ -512,7 +608,7 @@ function parseBody(raw: string): ParsedBody {
 
 	// 译文里的 `{c:…}` 与正文同一套语法，但译文没有逐字时间：整行一起点亮
 	const translationSpans = translationRaw
-		? parseTranslation(translationRaw)
+		? parseTranslation(translationRaw, variables)
 		: [];
 	const translation = translationSpans
 		.map((span) => span.lead + span.text + span.tail)
@@ -531,6 +627,23 @@ function parseBody(raw: string): ParsedBody {
 }
 
 /**
+ * 收集 `[def:名字=颜色]` 声明。
+ *
+ * 先扫一遍整份文件再解析正文：声明可以放在任何位置，引用的行不一定排在它后面；
+ * 同名以最后一次声明为准。声明行本身没有时间戳，解析正文时会自然跳过。
+ */
+function collectVariables(raw: string): VariableMap {
+	const variables: VariableMap = new Map();
+
+	for (const source of raw.split(/\r?\n/)) {
+		const match = DEF_LINE_RE.exec(source.trim());
+		if (match) variables.set(match[1].toLowerCase(), match[2].trim());
+	}
+
+	return variables;
+}
+
+/**
  * 解析整份歌词。
  *
  * @param raw .lrc 原文
@@ -539,6 +652,7 @@ export function parseLrc(raw: string): LyricLine[] {
 	const parsed: LyricLine[] = [];
 	/** 间奏声明：正文解析完之后统一展开成「• • •」行 */
 	const interludes: Interlude[] = [];
+	const variables = collectVariables(raw);
 
 	for (const source of raw.split(/\r?\n/)) {
 		const text = source.trim();
@@ -557,7 +671,7 @@ export function parseLrc(raw: string): LyricLine[] {
 		// [ti:] / [ar:] / [al:] / [by:] / [offset:] 之类没有时间戳的行直接跳过
 		if (times.length === 0) continue;
 
-		const body = parseBody(rest);
+		const body = parseBody(rest, variables);
 
 		// 间奏声明：只在没有正文时生效（`{tr:…}` 允许），并且只接受一个行首时间戳——
 		// 一行挂多个时间戳是「副歌复用同一句」的写法，套在间奏上会把结束时间重复用
