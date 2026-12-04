@@ -16,21 +16,21 @@
  *   [mm:ss.xx]正文{tr:翻译}               {tr:…} = 整行翻译，渲染时会被摘除；
  *                                        译文里可以再写 {c:…}，语法与正文相同
  *   [mm:ss.xx]{int:mm:ss.xx}              间奏声明：从行时间到 {int:…} 为止是间奏，
- *                                        解析时自动生成一行「• • •」（三个点依次扫过）；
+ *                                        解析时自动生成一行「• • •」（点位依次扫过）；
  *                                        `int` 是 interlude 的缩写，也可写 interlude / intro
  *   [def:名字=颜色]                       颜色变量（不是带时间戳的行）：亮暗两套用竖线
  *                                        隔开，值可以写 {c:} 的完整语法；正文写
  *                                        {c:$名字} 引用，改色只改这一行
  *
- * 另外两条容错：
+ * 容错规则：
  *   - 一行可以带多个行时间标签（副歌复用同一句），展开为多行；
- *   - 传统双语 LRC（同一时间戳的两行、都没有 {tr:}）把后一行视为前一行译文。
+ *   - 传统双语 LRC（同一时间戳的相邻行、都没有 {tr:}）把后一行视为前一行译文。
  *
  * 分隔符同时接受 `.` 和 `:`（后者为老式写法），小数位位数不受限制，按位数换算。
  *
  * 段内的空格、标点与符号会拆到 `LyricSpan.lead` / `.tail`：渲染时它们与正片一起
- * 扫过，但扫过的时间按实际字宽分配——标点占自己宽度的比例，纯空格宽度按 0 计，
- * 所以 `ば　` 这类长音不会被段尾的空格拖慢（见 `LyricsView` 的 `spanMetrics`）。
+ * 扫过，扫过的时间按实测字宽分配——标点占自身宽度的比例，纯空格不计宽度，
+ * 因此 `ば　` 这类长音不会被段尾的空格拖慢（见 `LyricsView` 的 `spanMetrics`）。
  *
  * 新增其他文本样式时：给 `LyricSpan` 增加字段，在 `parseBody` 的标签分支里识别，
  * 再在渲染侧读取。
@@ -52,8 +52,8 @@ export type LyricStop = {
 /**
  * 一段（或一行）文字的涂装。
  *
- * 1 个停靠点 = 纯色，≥2 个 = 渐变；暗色模式默认按同一套颜色自动推导，
- * 也可以显式写第二套（`{c:亮|暗}`）。
+ * 单停靠点为纯色，多停靠点为渐变；暗色模式默认按同一套颜色自动推导，
+ * 也可以显式给出第二套（`{c:亮|暗}`）。
  */
 export type LyricPaint = {
 	stops: LyricStop[];
@@ -69,9 +69,9 @@ export type LyricPaint = {
 export type LyricSpan = {
 	/** 正片文字：参与逐字渐变的片段（空格与标点已拆到 lead、tail） */
 	text: string;
-	/** 段首的空格、标点与符号：与正片一起扫过，时间按实际字宽分配（纯空格记 0） */
+	/** 段首的空格、标点与符号：与正片一起扫过，时间按实测字宽分配（纯空格不计宽度） */
 	lead: string;
-	/** 段尾的空格、标点与符号：与正片一起扫过，时间按实际字宽分配（纯空格记 0） */
+	/** 段尾的空格、标点与符号：与正片一起扫过，时间按实测字宽分配（纯空格不计宽度） */
 	tail: string;
 	/**
 	 * 这一段开始唱的时间（秒）。
@@ -80,7 +80,7 @@ export type LyricSpan = {
 	t: number | null;
 	/** 这一段自身的颜色（十六进制）；空串表示跟随行色或主题色 */
 	color: string;
-	/** 这一段的渐变压装；undefined 表示使用纯色 `color` 或主题色 */
+	/** 这一段的渐变涂装；undefined 表示使用纯色 `color` 或主题色 */
 	paint?: LyricPaint;
 };
 
@@ -105,7 +105,7 @@ export type LyricLine = {
 	translationSpans?: LyricSpan[];
 	/** 整行颜色（行首第一个 {c:} 视为整行色）；空串表示使用主题色 */
 	color: string;
-	/** 整行的渐变压装（行首第一个 {c:}）；undefined 表示纯色或主题色 */
+	/** 整行的渐变涂装（行首第一个 {c:}）；undefined 表示纯色或主题色 */
 	paint?: LyricPaint;
 	/** 逐字与换色片段，至少一段 */
 	spans: LyricSpan[];
@@ -123,13 +123,13 @@ export type LyricLine = {
  */
 export const LYRIC_LEAD_MS = 300;
 
-const LINE_TAG_RE = /^\[(\d{1,3}):(\d{1,2})(?:[.:](\d{1,3}))?\]/;
-const WORD_TAG_RE = /^<(\d{1,3}):(\d{1,2})(?:[.:](\d{1,3}))?>/;
+const LINE_TAG_RE = /^\[(\d{1,3}):(\d{1,2})(?:[.:](\d+))?\]/;
+const WORD_TAG_RE = /^<(\d{1,3}):(\d{1,2})(?:[.:](\d+))?>/;
 
 /**
  * 颜色变量声明行：`[def:名字=颜色]`。
  *
- * 写法与标准 LRC 的元数据标签一致（标准播放器同样会忽略它），所以可以放心放在
+ * 写法与标准 LRC 的元数据标签一致（标准播放器同样会忽略它），因此可以放在
  * 文件顶部。名字与颜色之间只用第一个 `=` 分隔，颜色本身可以含逗号、竖线与空格。
  */
 const DEF_LINE_RE = /^\[def:([^=\]\s]+)=(.+)\]$/i;
@@ -147,9 +147,8 @@ const VAR_STOP_RE = /^\$([^,\s|@]+)(?:@(\d*\.?\d+))?$/;
 const PLAIN_COLOR_RE = /^(#(?:[0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})|accent)$/i;
 
 function toSeconds(minute: string, second: string, fraction?: string): number {
-	const tail = fraction
-		? Number.parseInt(fraction, 10) / 10 ** fraction.length
-		: 0;
+	// 按小数位数换算，位数不限；用字符串解析避免 10 ** 位数 溢出成 Infinity
+	const tail = fraction ? Number(`0.${fraction}`) : 0;
 
 	return Number.parseInt(minute, 10) * 60 + Number.parseInt(second, 10) + tail;
 }
@@ -187,10 +186,10 @@ const DECO_CHAR_RE = /[\s\p{P}\p{S}]/u;
 /**
  * 把一段文字拆为「前置装饰 / 正片 / 后置装饰」。
  *
- * 装饰字符不并进正片的渐变盒子：渲染侧按「正片 / 装饰」的实测宽度分配扫过时间，
- * 标点占自己宽度的比例、速度与正片一致，纯空格宽度记 0 不占时间——所以
- * `ば　` 这类长音不会被段尾的空格拖慢，`よ、` 的标点又能跟着一起扫过去。
- * 拆不开的话，渐变按段的宽度推进，标点与空格会把本该属于正片的时间分走。
+ * 装饰字符不并入正片的渐变盒子：渲染侧按「正片 / 装饰」的实测宽度分配扫过时间，
+ * 标点占自身宽度的比例、速度与正片一致，纯空格不计宽度、不占时间——因此
+ * `ば　` 这类长音不会被段尾的空格拖慢，`よ、` 的标点又能随之一同扫过。
+ * 若不拆分，渐变按整段宽度推进，标点与空格会分走本该属于正片的时间。
  */
 function splitDeco(raw: string): { lead: string; text: string; tail: string } {
 	const chars = [...raw];
@@ -211,10 +210,10 @@ function splitDeco(raw: string): { lead: string; text: string; tail: string } {
  * 解析 `{int:…}` 里的结束时间。
  *
  * 优先按 `mm:ss` / `mm:ss.xx` 时间戳解析（与行时间标签同一写法），
- * 纯数字则当作秒数，省得为了算差值手写换算。
+ * 纯数字则当作秒数，避免为换算时间差再手写时间格式。
  */
 function parseTimeValue(value: string): number | null {
-	const match = /^(\d{1,3}):(\d{1,2})(?:[.:](\d{1,3}))?$/.exec(value);
+	const match = /^(\d{1,3}):(\d{1,2})(?:[.:](\d+))?$/.exec(value);
 	if (match) return toSeconds(match[1], match[2], match[3]);
 
 	const seconds = Number(value);
@@ -224,9 +223,9 @@ function parseTimeValue(value: string): number | null {
 /**
  * 把一条间奏声明展开成一行「• • •」。
  *
- * 三个点在间奏内均分，最后一个点线性填到结束——与手写的 intro 行同一个节奏感。
- * 点作为**正片**放进来（不经过 `splitDeco`），所以逐字模式下渐变会真的从点上扫过，
- * 不会被当成标点、把时间全部让给相邻文字。
+ * 点位在间奏内均分，末点线性填到结束，与手写的 intro 行保持相同的推进方式。
+ * 点作为**正片**加入（不经过 `splitDeco`），逐字模式下渐变才会实际从点上扫过，
+ * 而不会被当作标点、把时间全部让给相邻文字。
  */
 function makeInterludeLine({
 	start,
@@ -271,8 +270,8 @@ function makeInterludeLine({
  *   - 方向：`x` / `h` 横向（默认），`y` / `v` 纵向；
  *   - 范围：`l` / `line` 整行（默认），`s` / `span` 只在本段；
  *   - 颜色：`#rgb` / `#rrggbb` / `#rrggbbaa`、`accent`（主题强调色），
- *     或 `$名字`（`[def:…]` 定义的颜色变量）；每个颜色可以带 `@0.3` 形式的位置，
- *     不写则均分；
+ *     或 `$名字`（`[def:…]` 定义的颜色变量）；每个颜色可以带 `@位置`（如 `$name@0.4`），
+ *     未写则均分；
  *   - `|` 之后是暗色模式专用的一套颜色，不写则由渲染侧自动推导。
  *
  * 整个颜色部分只写一个 `$名字` 时，直接采用变量里存的那套涂装：变量可以存渐变、
@@ -280,7 +279,7 @@ function makeInterludeLine({
  * 变量放进颜色表里（`$名字,#fff`）只能当**单色**用，渐变变量那样写不成立。
  *
  * 返回 null 表示这不是一个合法的涂装值，调用方按「原样颜色字符串」处理，
- * 以兼容以前随手写进去的任意 CSS 颜色。
+ * 以兼容历史文件中直接写入的任意 CSS 颜色。
  */
 function parsePaint(
 	raw: string,
@@ -292,7 +291,7 @@ function parsePaint(
 
 	let axis: LyricPaint["axis"] = "x";
 	let scope: LyricPaint["scope"] = "line";
-	/** 方向 / 范围是不是作者显式写的（引用变量时用来判断要不要覆盖） */
+	/** 方向 / 范围是否为作者显式写的（引用变量时用于判断覆盖与否） */
 	let axisGiven = false;
 	let scopeGiven = false;
 
@@ -315,14 +314,14 @@ function parsePaint(
 		} else break;
 	}
 
-	// 方向与范围之后剩下的就是颜色表；允许写成 `#a, #b`（逗号后带空格）
+	// 方向与范围之后剩余的部分为颜色表；逗号后允许带空格
 	const body = tokens.slice(index).join("");
 
 	// 整个颜色部分是一个变量：变量里可以存整套涂装
 	const whole = VAR_WHOLE_RE.exec(body);
 	if (whole) {
 		const stored = variables.get(whole[1].toLowerCase());
-		// 深度上限只防自引用 / 循环引用，正常的嵌套一两层就够
+		// 深度上限只用于阻止自引用与循环引用，正常引用不需要深层嵌套
 		if (stored === undefined || depth >= 8) return null;
 
 		const paint = parsePaint(stored, variables, depth + 1);
@@ -362,7 +361,7 @@ function toColor(token: string): string {
 		: value;
 }
 
-/** 读 `@位置`；没写返回 null，按顺序均分 */
+/** 读 `@位置`；未写时返回 null，按顺序均分 */
 function parseAt(raw: string | undefined): number | null {
 	if (raw === undefined) return null;
 	const value = Number(raw);
@@ -372,7 +371,7 @@ function parseAt(raw: string | undefined): number | null {
 /**
  * 把单个颜色变量解析成颜色字符串。
  *
- * 变量里可能存的是一整套渐变或带暗色的写法，那种值只能整体引用；放进颜色表里
+ * 变量里可能存的是一整套渐变或带暗色的写法，此类值只能整体引用；放进颜色表里
  * 当作一个停靠点不成立，这里返回 null 让调用方按「解析失败」处理。
  */
 function plainVariableColor(
@@ -422,9 +421,9 @@ function readPaintValue(
 /**
  * 找到 `{…}` 标签的结尾下标。
  *
- * 允许内部再嵌一层 `{c:…}`——译文里的颜色写法就是 `{tr:正文{c:#f00}重点}`，
+ * 允许内部嵌套 `{c:…}`——译文里的颜色写法就是 `{tr:正文{c:#f00}重点}`，
  * 简单的 `indexOf("}")` 会停在里面那个 `}` 上，把译文截断。
- * 找不到时返回 -1（调用方按普通文字处理）。
+ * 找不到时返回负值（调用方按普通文字处理）。
  */
 function findTagEnd(raw: string, start: number): number {
 	let depth = 0;
@@ -496,7 +495,7 @@ function parseBody(raw: string, variables: VariableMap): ParsedBody {
 	let linePaint: LyricPaint | undefined;
 	let color = "";
 	let paint: LyricPaint | undefined;
-	/** 下一个 <time> 标记，只作用于紧随其后的那一段 */
+	/** 下一个逐字时间标记（`<mm:ss.xx>`），只作用于紧随其后的那一段 */
 	let pendingTime: number | null = null;
 	let buffer = "";
 	/** `{int:…}` 声明的间奏结束时间；null 表示这一行没有声明 */
@@ -583,7 +582,7 @@ function parseBody(raw: string, variables: VariableMap): ParsedBody {
 		if (tail && tail.t !== null && tail.text.trim() === "") end = tail.t;
 	}
 
-	// 去掉行首行尾空白（中间的空格要保留）
+	// 去掉行首行尾空白（保留中间的空格）
 	while (spans.length > 0 && spans[0].text.trim() === "") spans.shift();
 	if (spans.length > 0) spans[0].text = spans[0].text.replace(/^\s+/, "");
 
@@ -598,7 +597,7 @@ function parseBody(raw: string, variables: VariableMap): ParsedBody {
 	}
 
 	// 把空格 / 标点从「参与渐变的正片」里拆出去：渲染时它们照常跟着扫过，但时间
-	// 按字宽分配——标点占自己宽度的比例，纯空格宽度记 0，不拖慢相邻文字
+	// 按实测字宽分配——标点占自身宽度的比例，纯空格不计宽度，不拖慢相邻文字
 	for (const span of spans) {
 		const parts = splitDeco(span.text);
 		span.lead = parts.lead;
@@ -629,7 +628,7 @@ function parseBody(raw: string, variables: VariableMap): ParsedBody {
 /**
  * 收集 `[def:名字=颜色]` 声明。
  *
- * 先扫一遍整份文件再解析正文：声明可以放在任何位置，引用的行不一定排在它后面；
+ * 先扫描整份文件再解析正文：声明可以放在任何位置，引用的行不一定排在它后面；
  * 同名以最后一次声明为准。声明行本身没有时间戳，解析正文时会自然跳过。
  */
 function collectVariables(raw: string): VariableMap {
@@ -673,14 +672,16 @@ export function parseLrc(raw: string): LyricLine[] {
 
 		const body = parseBody(rest, variables);
 
-		// 间奏声明：只在没有正文时生效（`{tr:…}` 允许），并且只接受一个行首时间戳——
-		// 一行挂多个时间戳是「副歌复用同一句」的写法，套在间奏上会把结束时间重复用
+		// 间奏声明：只在没有正文时生效（`{tr:…}` 允许），并且只接受单个行首时间戳——
+		// 一行挂多个时间戳是「副歌复用同一句」的写法，用于间奏会重复使用同一个结束时间。
+		// 声明不成立时继续按普通歌词行处理：正文与译文不因声明无效而丢失。
 		if (body.interludeEnd !== null) {
-			if (
+			const isInterlude =
 				times.length === 1 &&
 				body.text.trim() === "" &&
-				body.interludeEnd > times[0]
-			) {
+				body.interludeEnd > times[0];
+
+			if (isInterlude) {
 				interludes.push({
 					start: times[0],
 					end: body.interludeEnd,
@@ -689,8 +690,8 @@ export function parseLrc(raw: string): LyricLine[] {
 					translation: body.translation,
 					translationSpans: body.translationSpans.map((s) => ({ ...s })),
 				});
+				continue;
 			}
-			continue;
 		}
 
 		if (body.text === "" && body.translation === "") continue;
@@ -711,14 +712,14 @@ export function parseLrc(raw: string): LyricLine[] {
 
 	parsed.sort((a, b) => a.t - b.t);
 
-	// 双语 LRC 的常见写法：同一时间戳的两行，后一行为前一行译文
+	// 双语 LRC 的常见写法：同一时间戳下的相邻行，后一行为前一行译文
 	const lines: LyricLine[] = [];
 	for (const line of parsed) {
 		const prev = lines[lines.length - 1];
 		const sameTime = prev !== undefined && Math.abs(prev.t - line.t) < 0.001;
 		if (prev && sameTime && !prev.translation && line.text !== "") {
 			prev.translation = line.text;
-			// 双语 LRC 的第二行本身已经解析过颜色：直接拿来当译文的涂装
+			// 双语 LRC 的第二行本身已经解析过颜色：直接作为译文的涂装
 			prev.translationSpans = line.spans.map((s) => ({ ...s, t: null }));
 			continue;
 		}

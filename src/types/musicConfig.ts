@@ -17,7 +17,7 @@ export type MusicPlayerConfig = {
 
 	/**
 	 * 媒体会话（Media Session API）：Windows 音量弹窗 / Edge 媒体控制中心 / 手机锁屏
-	 * 显示的歌曲信息。不写就按下面的默认值启用。
+	 * 显示的歌曲信息。未配置时按下方的默认值启用。
 	 */
 	mediaSession?: {
 		// 是否启用（关闭后系统媒体卡不显示本站的信息）

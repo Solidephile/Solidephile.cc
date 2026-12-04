@@ -19,9 +19,9 @@ const widgetId =
 
 <div id={widgetId} class:list={["music-player-widget w-full relative transition-all duration-300", className]} style={style} role="region" aria-label={i18n(I18nKey.music)}>
 
-    <!-- Top Row: Cover & Info -->
+    <!-- 顶部行：封面与信息 -->
 <div class="flex items-center gap-2 mb-2 px-1">
-    <!-- Circular Cover -->
+    <!-- 圆形封面 -->
     <div class="relative shrink-0 w-14 h-14 group">
             <div class="w-full h-full rounded-full overflow-hidden shadow-lg border-2 border-white dark:border-neutral-700 relative z-10 bg-(--primary)/10 flex items-center justify-center">
             <Icon is:inline name="material-symbols:music-note-rounded" class="text-2xl text-(--primary) opacity-40 absolute" aria-hidden="true" />
@@ -29,7 +29,7 @@ const widgetId =
             </div>
     </div>
 
-    <!-- Info Section -->
+    <!-- 信息区 -->
     <div class="flex-1 min-w-0 flex flex-col overflow-hidden">
         <div class="flex items-center justify-between overflow-hidden gap-2">
             <div class="music-title-viewport flex-1 min-w-0 overflow-hidden relative">
@@ -37,7 +37,7 @@ const widgetId =
                     {i18n(I18nKey.music)}
                 </h3>
             </div>
-            <!-- Top Right: Lyric Toggle -->
+            <!-- 右上角：歌词开关 -->
             <button class={`btn-lrc-toggle hover:text-(--primary) transition-all duration-300 p-0.5 pr-2 transform active:scale-95 text-neutral-400 shrink-0 ${!config.showLyrics ? 'hidden' : ''}`} title={i18n(I18nKey.musicLyrics)} aria-label={i18n(I18nKey.musicLyrics)}>
                 <Icon is:inline name="material-symbols:subtitles-off-outline-rounded" class="icon-lrc-off text-xl" aria-hidden="true" />
                 <Icon is:inline name="material-symbols:subtitles-outline-rounded" class="icon-lrc-on text-xl hidden" aria-hidden="true" />
@@ -50,7 +50,7 @@ const widgetId =
             </p>
         </div>
 
-        <!-- Time Display -->
+        <!-- 时间显示 -->
         <div class="flex items-center gap-3 text-neutral-400 h-5">
             <div class="text-[10px] font-mono flex items-center gap-1 shrink-0 h-full" aria-live="polite">
                 <span class="current-time">0:00</span>
@@ -61,53 +61,53 @@ const widgetId =
     </div>
 </div>
 
-<!-- Progress Bar (Slim) -->
+<!-- 进度条（细条） -->
 <div class="px-1">
     <div class="progress-container relative w-full h-1 bg-neutral-300/60 dark:bg-neutral-500/40 rounded-full cursor-pointer touch-none mb-2 group mt-2" role="slider" aria-label={i18n(I18nKey.musicProgress)} aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
         <div class="progress-bar absolute left-0 top-0 h-full bg-(--primary) rounded-full w-0 transition-[width] duration-100"></div>
-        <!-- Hover Thumb -->
+        <!-- 悬停滑块 -->
         <div class="progress-thumb absolute top-1/2 -mt-1.5 -ml-1.5 w-3 h-3 bg-(--primary) rounded-full shadow-sm scale-0 group-hover:scale-100 transition-transform duration-200"></div>
     </div>
 </div>
 
-<!-- Controls Row -->
+<!-- 控制按钮行 -->
 <div class="flex items-center justify-between px-1 select-none">
-    <!-- Repeat Mode -->
+    <!-- 播放模式 -->
     <button class="btn-repeat text-neutral-300 dark:text-neutral-600 hover:text-(--primary) transition-colors p-2 active:scale-95" title={i18n(I18nKey.musicPlayMode)} aria-label={i18n(I18nKey.musicPlayMode)}>
         <Icon is:inline name="material-symbols:repeat-rounded" class="icon-repeat text-xl" aria-hidden="true" />
         <Icon is:inline name="material-symbols:repeat-one-rounded" class="icon-repeat-one text-xl hidden" aria-hidden="true" />
         <Icon is:inline name="material-symbols:shuffle-rounded" class="icon-shuffle text-xl hidden" aria-hidden="true" />
     </button>
 
-    <!-- Prev -->
+    <!-- 上一首 -->
     <button class="btn-prev text-neutral-600 dark:text-neutral-300 hover:text-(--primary) transition-colors p-2 active:scale-95 disabled:opacity-30 disabled:pointer-events-none" title={i18n(I18nKey.musicPrev)} aria-label={i18n(I18nKey.musicPrev)}>
         <Icon is:inline name="material-symbols:skip-previous-rounded" class="text-3xl" aria-hidden="true" />
     </button>
 
-    <!-- Play/Pause (Feature) -->
+    <!-- 播放 / 暂停（主按钮） -->
     <button class="btn-play w-12 h-12 bg-(--btn-regular-bg) hover:bg-(--btn-regular-bg-hover) active:bg-(--btn-regular-bg-active) text-(--primary) rounded-full flex items-center justify-center transition-all duration-300" title={i18n(I18nKey.musicPlay)} aria-label={i18n(I18nKey.musicPlay)}>
         <Icon is:inline name="material-symbols:play-arrow-rounded" class="icon-play text-3xl ml-0.5" aria-hidden="true" />
         <Icon is:inline name="material-symbols:pause-rounded" class="icon-pause text-3xl hidden" aria-hidden="true" />
     </button>
 
-    <!-- Next -->
+    <!-- 下一首 -->
     <button class="btn-next text-neutral-600 dark:text-neutral-300 hover:text-(--primary) transition-colors p-2 active:scale-95 disabled:opacity-30 disabled:pointer-events-none" title={i18n(I18nKey.musicNext)} aria-label={i18n(I18nKey.musicNext)}>
         <Icon is:inline name="material-symbols:skip-next-rounded" class="text-3xl" aria-hidden="true" />
     </button>
 
-    <!-- Playlist Toggle Arrow -->
+    <!-- 播放列表开关 -->
     <button class="btn-drawer-toggle text-neutral-400 hover:text-(--primary) transition-all duration-300 p-2 transform active:scale-95" title={i18n(I18nKey.musicPlaylist)} aria-label={i18n(I18nKey.musicPlaylist)}>
         <Icon is:inline name="mdi:playlist-music" class="text-xl" aria-hidden="true" />
     </button>
 </div>
 
-<!-- Lyrics Drawer -->
+<!-- 歌词抽屉 -->
 <div class="lrc-drawer grid transition-all duration-300 ease-[cubic-bezier(0.4,0,0.2,1)] grid-rows-[0fr] opacity-0">
     <div class="overflow-hidden min-h-0">
         <div class="mt-2 pt-2 border-t border-neutral-100 dark:border-white/5 mx-1">
-            <!-- 注意：这里不要加 scroll-smooth —— CSS 的 scroll-behavior 也会作用于 JS 的
-                 scrollTop 赋值，会和 MusicPlayerView.astro 里的 rAF 补间打架（每一帧自己
-                 再被平滑一次，动画就废了）。滚动动画由脚本负责。 -->
+            <!-- 此处不得添加 scroll-smooth：CSS 的 scroll-behavior 同样作用于 JS 的
+                 scrollTop 赋值，会与 MusicPlayerView.astro 中的 rAF 补间相互冲突（每一帧的结果
+                 会被再次平滑，动画失效）。滚动动画由脚本负责。 -->
             <div class="lrc-container h-48 overflow-y-auto custom-scrollbar flex flex-col items-center gap-2 p-4 py-24 text-center relative" role="listbox" aria-label={i18n(I18nKey.musicLyrics)}>
                 <!-- 初始占位：与 StateMessage 的 inline 档 / MusicPlayerView 的 lyricStateMarkup 同一套 class -->
                 <div class="flex w-full flex-col items-center justify-center text-center py-8">
@@ -118,18 +118,18 @@ const widgetId =
     </div>
 </div>
 
-<!-- Playlist Drawer (Accordion) -->
+<!-- 播放列表抽屉（手风琴） -->
 <div class="playlist-drawer grid transition-all duration-300 ease-[cubic-bezier(0.4,0,0.2,1)] grid-rows-[0fr] opacity-0">
     <div class="overflow-hidden min-h-0">
             <div class="mt-2 pt-2 border-t border-neutral-100 dark:border-white/5 mx-1">
             <div class="playlist-container max-h-48 overflow-y-auto custom-scrollbar pr-1 pb-1 relative" role="listbox" aria-label={i18n(I18nKey.musicPlaylist)}>
-                <!-- Items -->
+                <!-- 曲目条目 -->
             </div>
         </div>
     </div>
 </div>
 
-<!-- Loading Overlay -->
+<!-- 加载遮罩 -->
     <div class="music-loading absolute inset-0 z-20 flex flex-col items-center justify-center bg-white/60 dark:bg-[#1e1e1e]/60 backdrop-blur-[2px] transition-opacity duration-300 opacity-0 pointer-events-none rounded-xl" aria-busy="true" aria-hidden="true">
     <div class="w-8 h-8 text-(--primary) animate-spin">
         <Icon is:inline name="material-symbols:sync-rounded" class="text-3xl" aria-hidden="true" />
@@ -146,8 +146,8 @@ const widgetId =
         animation: spin-slow 10s linear infinite;
     }
 
-    /* 进度条只有 4px 高，靠它拖动很难抓：给容器一块上下各 6px 的透明命中区。
-       伪元素属于容器本身，指针事件仍然落在容器上，点击定位也一起受益。 */
+    /* 进度条本身较细，直接拖动难以命中：为容器提供一块向上下扩展的透明命中区。
+       伪元素属于容器本身，指针事件仍落在容器上，点击定位同样受益。 */
     .music-player-widget .progress-container::before {
         content: "";
         position: absolute;
@@ -167,9 +167,9 @@ const widgetId =
         flex: none;
     }
 
-    /* 轮播期间两端淡出：mask 让文字自己淡掉、透出底层，
-       不用猜卡片 / 导航栏的底色（半透明 + 模糊时叠色会猜错）。
-       左侧宽度由脚本用 --mt-fade-l 从 0 逐渐长到 --mt-fade（跟着文字一起展开）。 */
+    /* 轮播期间两端淡出：遮罩让文字自身淡出并透出下层，
+       无需假定卡片或导航栏的底色（半透明加模糊时叠色结果难以预先计算）。
+       左侧宽度由脚本通过 --mt-fade-l 逐渐增长到 --mt-fade（随文字一起展开）。 */
     .music-title-viewport {
         --mt-fade: 16px;
     }

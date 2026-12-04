@@ -5,11 +5,11 @@ import { player } from "./player.svelte";
 /**
  * 卡片左右内边缘的节拍光晕
  *
- * - 非 kiai：两侧**同时**闪，每 `NORMAL_BEATS` 拍一次；
- * - kiai：两侧**交替**闪，每拍一次（更密、更亮）；
- * - 用两条横向渐变 + `opacity` 驱动，只写合成层属性，不碰 filter / 布局；
- * - 峰值固定在拍点上，衰减时长是**固定值**、不跟着触发周期拉伸：早先按周期归一化，
- *   光会整段亮着慢慢起伏，眼睛感到的"闪"落在拍点之后，看着就比鼓点慢。
+ * - 非 kiai：两侧同时闪动，间隔为 `NORMAL_BEATS` 拍；
+ * - kiai：两侧交替闪动，每拍一次（间隔更短、强度更高）；
+ * - 由两侧横向渐变配合 `opacity` 驱动，仅写入合成层属性，不使用 filter，也不触发布局；
+ * - 峰值固定在拍点上，衰减时长取固定值且不随触发周期拉伸：早期实现按周期归一化，
+ *   光带在整个周期内持续亮起并缓慢起伏，感知到的闪动因此落在拍点之后，显得比鼓点更慢。
  */
 let {
 	kiai = [],
@@ -29,9 +29,9 @@ let {
 	kiaiGain?: number;
 } = $props();
 
-/** 非 kiai：几拍闪一次（两侧同时）；kiai 固定每拍一下 */
+/** 非 kiai 段的闪动间隔（拍，两侧同步）；kiai 段固定每拍一次 */
 const NORMAL_BEATS = 2;
-/** 一次闪动的衰减时长（秒）：与触发周期无关，闪完就暗 */
+/** 单次闪动的衰减时长（秒）：与触发周期无关，衰减结束后即全暗 */
 const FLASH_DECAY = 0.24;
 /** 衰减指数：越大消失得越快 */
 const DECAY = 1;
@@ -53,36 +53,36 @@ const pulse = $derived.by(() => {
 	const track = player.stageTrack;
 	if (!track || !player.stagePlaying) return { left: 0, right: 0 };
 
-	// 和节拍环共用同一套拍点计算；第一拍之前不闪
+	// 与节拍环共用同一套拍点计算；第一拍之前不闪动
 	const time = player.stageTime;
 	const beat = beatState(time, track.bpm, player.stageOffset);
 	if (!beat || beat.beat < 0) return { left: 0, right: 0 };
 
 	const kiaiNow = kiai.length > 0 && inKiai(time);
 
-	// 距离上一次触发已经过去多少拍：kiai 每拍触发，非 kiai 每 NORMAL_BEATS 拍
+	// 距上一次触发已过去的拍数：kiai 每拍触发，非 kiai 每 NORMAL_BEATS 拍触发
 	const beatsSince = kiaiNow
 		? beat.phase
 		: (beat.beat % NORMAL_BEATS) + beat.phase;
 
-	// 是否该闪按**触发那一拍**的时刻判断（不是当前帧）：结束那一拍的闪
-	// 会在区间之后按自己的衰减收完，不会被区间硬切
+	// 是否闪动按触发那一拍的时刻判定（而非当前帧）：结尾那一拍的闪动
+	// 会在区间结束后按自身衰减完成，不会被区间截断
 	const triggerAt = time - beatsSince * beat.spb;
 	if (!inEffectWindow(effects, triggerAt)) return { left: 0, right: 0 };
 
-	// 峰值就在触发那一拍（beatsSince = 0），之后按固定时长衰减到 0，
-	// 剩下的时间保持全暗 —— 这样眼睛看到的"一下"才落在拍点上
+	// 峰值位于触发那一拍，之后按固定时长衰减到完全透明，
+	// 剩余时间保持全暗，使感知到的闪动落在拍点上
 	const envelope = Math.max(0, 1 - (beatsSince * beat.spb) / FLASH_DECAY);
 	const value = envelope ** DECAY * (kiaiNow ? kiaiGain : gain) * MAX_OPACITY;
 
 	if (kiaiNow) {
-		// kiai：左右交替（第 0 拍从左起）
+		// kiai：左右交替（首拍自左侧开始）
 		return beat.beat % 2 === 0
 			? { left: value, right: 0 }
 			: { left: 0, right: value };
 	}
 
-	// 非 kiai：两侧同时
+	// 非 kiai：两侧同步闪动
 	return { left: value, right: value };
 });
 </script>
@@ -110,7 +110,7 @@ const pulse = $derived.by(() => {
 		will-change: opacity;
 	}
 
-	/* 竖向的一条光带：从边缘向内横向淡出，而不是圆形光斑 */
+	/* 竖向光带：自边缘向内横向淡出，不使用圆形光斑 */
 	.glow[data-side="left"] {
 		left: 0;
 		background: linear-gradient(

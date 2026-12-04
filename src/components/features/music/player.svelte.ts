@@ -1,11 +1,12 @@
 /**
  * 播放器状态（Svelte 5 runes）
  *
- * 真正的 `<audio>` 和队列归导航栏那份全局播放器（MusicManager，挂在 swup 容器之外，
- * 切页不断）。这里只做它的「页面侧控制器」：把事件同步成 runes、给页面组件提供
- * 派生状态，并把播放 / 换队列的操作转给它 —— 全站始终只有一个音频实例。
+ * 真正的 `<audio>` 元素与队列由导航栏中的全局播放器持有（MusicManager，挂在 swup
+ * 容器之外，切换页面不会中断）。这里只承担它的「页面侧控制器」：把事件同步为 runes、
+ * 向页面组件提供派生状态，并把播放 / 替换队列的操作转交给它 —— 全站始终只有一个
+ * 音频实例。
  *
- * 时间来自 clock.ts（墙钟插值），不直接读 currentTime，见那边的说明。
+ * 时间来自 clock.ts（墙钟插值），不直接读取 currentTime，原因见该文件的说明。
  */
 
 import { musicVisualizerConfig } from "@/config/musicVisualizerConfig";
@@ -25,14 +26,15 @@ const LATENCY_KEY = "music-output-latency";
 const LATENCY_OFFSET_KEY = "music-output-latency-offset";
 
 /**
- * 自动采样时，只有新值和当前值差这么多才更新。
- * 设备切换带来的偏差通常远大于此，而同一设备上的抖动小于它，避免视觉跟着抖。
+ * 自动采样时，只有新值与当前值之差超过该阈值才更新。
+ * 设备切换带来的偏差通常远大于此，同一设备上的抖动则小于它，因此该阈值可避免
+ * 视觉随读数抖动。
  */
 const LATENCY_UPDATE_THRESHOLD_S = 0.05;
 
 /**
- * 已校准的值和当前设备读数差这么多，就认为换了输出设备：
- * 作废旧校准。取比采样阈值更宽的值，避免把正常的读数波动当成换设备。
+ * 已校准的值与当前设备读数之差超过该阈值时，判定为更换了输出设备并作废旧校准。
+ * 该阈值比自动采样阈值更宽，避免把正常的读数波动误判为设备切换。
  */
 const LATENCY_STALE_THRESHOLD_S = 0.1;
 
@@ -47,7 +49,7 @@ export type LatencySupport = "unknown" | "ok" | "unavailable";
 
 /**
  * 播放模式。
- * 引擎那边是 0 / 1 / 2 的数字，这里换成可读的字符串（两套 UI 共用同一份状态）。
+ * 引擎侧使用数字枚举，这里换成可读的字符串（两套 UI 共用同一份状态）。
  */
 export type PlayMode = "list" | "one" | "random";
 
@@ -91,8 +93,9 @@ type ManagerState = {
 /**
  * 引擎公开的 API 形状（`window.__musicManager`）。
  *
- * 这是全站唯一一份：`MusicManager.astro` 是 is:inline 脚本，没法 import 类型，
- * 所以边界上靠这里约束，不要再往 `global.d.ts` 里抄一份（以前那份已经和引擎脱节）。
+ * 这是全站唯一一份：`MusicManager.astro` 是 is:inline 脚本，无法 import 类型，
+ * 因此类型约束集中在边界这一处，`global.d.ts` 不再维护第二份副本（此前那份已与
+ * 引擎脱节）。
  */
 type MusicManagerApi = {
 	init(): Promise<void>;
@@ -165,7 +168,7 @@ let offsetOverride = $state<number | null>(null);
 /**
  * 自动测量到的设备输出延迟（秒）。
  *
- * 视觉要减去「此刻听到的」位置，所以真正的补偿 = 这个值 + 手动偏移。
+ * 视觉需要减去「此刻听到的」位置，因此真正的总补偿为该值与手动偏移之和。
  */
 let measuredLatency = $state(0);
 /**
@@ -224,7 +227,7 @@ function probeContextLatency(): { total: number; output: number } | null {
 	return { total: base + output, output };
 }
 
-/** 记录浏览器是否真的提供了输出延迟（outputLatency 为 0 时视为拿不到） */
+/** 记录浏览器是否真的提供了输出延迟（outputLatency 未给出正值时视为拿不到） */
 function noteOutputLatency(output: number): void {
 	if (output > 0) latencySupport = "ok";
 	else if (latencySupport !== "ok") latencySupport = "unavailable";
@@ -255,9 +258,9 @@ function clearLatencyMeasurement(): void {
 /**
  * 重新采样当前输出延迟。
  *
- * 除了设备变化事件，开始播放 / 页面恢复可见时也会调用：有些浏览器切换默认输出
- * 设备并不会派发 `devicechange`，所以再按读数对一次——校准值和当前读数差得过多
- * 就当作换了设备，作废旧校准再采用新读数。
+ * 除了设备变化事件，开始播放 / 页面恢复可见时也会调用：部分浏览器切换默认输出
+ * 设备并不会派发 `devicechange`，因此这里再按读数对齐一次——校准值与当前读数
+ * 相差超过 `LATENCY_STALE_THRESHOLD_S` 时视为更换了设备，作废旧校准并采用新读数。
  *
  * 返回是否拿到了有效值；没有音频图谱时拿不到。
  */
@@ -286,11 +289,11 @@ function wait(ms: number): Promise<void> {
 }
 
 /**
- * 重新校准：连续读几次当前设备的输出延迟，取稳定后的读数。
+ * 重新校准：连续采样当前设备的输出延迟，取稳定后的读数。
  *
- * 优先复用正在播放的共享图谱；没有图谱（频谱被禁用 / 不可用）时临时建一个
- * AudioContext，用一个几乎无声的振荡器让它真正开始渲染，否则部分浏览器读到的
- * `outputLatency` 会一直是 0。整个函数必须在用户手势（按钮点击）里调用。
+ * 优先复用正在播放的共享图谱；没有图谱（频谱被禁用 / 不可用）时临时创建一个
+ * AudioContext，并以近乎无声的振荡器使其真正开始渲染，否则部分浏览器读到的
+ * `outputLatency` 始终取不到正值。整个函数必须在用户手势（按钮点击）中调用。
  */
 async function calibrateLatency(): Promise<boolean> {
 	const shared = getAnalyser()?.context;
@@ -435,15 +438,15 @@ function bindElement(audio: HTMLAudioElement): void {
 		duration = Number.isFinite(audio.duration) ? audio.duration : 0;
 	});
 
-	// 外部 seek（系统媒体卡拖进度、别的页面上的播放条）也要让画面立刻跟上：
+	// 外部 seek（系统媒体卡拖进度、其他页面上的播放条）也要让画面立刻跟上：
 	// 播放时 rAF 每帧重读 currentTime，暂停时只能靠这里补一次
 	audio.addEventListener("seeked", () => {
 		if (!playing) settleTime();
 	});
-	// 这里**不监听 ended**：播完由管理器统一广播 `fm:play-state`（真的停下时会发）。
-	// 自己再判一次会和「单曲循环」打架——那条路径是就地重启（currentTime = 0 + play），
-	// 刻意不发任何事件，于是 ended 里写下的 playing = false 再也没人纠正，
-	// 页面就会停在「音频在放、按钮显示播放、频谱和歌词冻住」的状态。
+	// 这里**不监听 ended**：播放结束由管理器统一广播 `fm:play-state`（真正停下时才会发出）。
+	// 自行再判断一次会与「单曲循环」冲突——该路径为就地重启（将 `currentTime` 归零后
+	// 继续播放），刻意不派发任何事件，于是 `ended` 中写下的 playing = false 再无机会
+	// 被纠正，页面会停在音频仍在播放、按钮却显示为未播放、频谱与歌词不再更新的状态。
 }
 
 function onElementReplaced(next: HTMLAudioElement): void {
@@ -455,18 +458,19 @@ function onElementReplaced(next: HTMLAudioElement): void {
 }
 
 /**
- * 在「本站第一次用户交互」里把 `<audio>` 预接进音频图谱。
+ * 在「本站第一次用户交互」中把 `<audio>` 预先接入音频图谱。
  *
- * 频谱建图有两条硬约束：
- *  1. 必须在用户手势里做 —— `AudioContext` 才能在创建时就 running（Safari 尤其严格：
- *     非手势创建 / 恢复的 context 可能一直 suspended，元素一旦接进 suspended 的图谱
- *     就完全没声，比「没频谱」严重得多）；
- *  2. 必须在元素还没出声时做 —— 音乐已经在放才把元素接进图谱，浏览器会重排一次媒体
- *     渲染管线，听起来就是「卡一下」（从索引页或导航栏开始播放、随后进单曲页最明显）。
+ * 频谱建图有两条必须遵守的约束：
+ *  1. 必须在用户手势中执行 —— `AudioContext` 才能在创建时即处于 running（Safari
+ *     尤其严格：非手势创建或恢复的 context 可能长期停留在 suspended，元素一旦接入
+ *     suspended 的图谱就完全没有声音，后果比「没有频谱」严重得多）；
+ *  2. 必须在元素尚未输出声音时执行 —— 若音乐已经开始播放才把元素接入图谱，浏览器
+ *     会重新排列一次媒体渲染管线，表现为一次可感知的卡顿（从索引页或导航栏开始播放、
+ *     随后进入单曲页时最明显）。
  *
- * 第一次交互时元素还没进入播放（`preload="none"`，不点播放就不会加载），因此这时预接
- * 最安全。之后无论从哪个入口开播，元素都已经在图谱里。
- * 全局关掉频谱（`musicVisualizerConfig.enable`）就完全不建上下文。
+ * 第一次交互时元素尚未进入播放（`preload="none"`，不点播放就不会加载），因此此时
+ * 预先接入最安全。此后无论从哪个入口开始播放，元素都已经位于图谱中。
+ * 全局关闭频谱（`musicVisualizerConfig.enable`）时完全不创建上下文。
  */
 function primeAnalyserOnFirstGesture(): void {
 	if (!musicVisualizerConfig.enable) return;
@@ -541,8 +545,8 @@ function connect(attempt = 0): void {
 		const detail = (event as CustomEvent<{ playMode?: number }>).detail;
 		playMode = toPlayMode(detail?.playMode);
 	});
-	// 歌词解析放在这里而不是引擎里：引擎是 is:inline 脚本、import 不到 lrc.ts，
-	// 在里面再写一份解析器就是第三份实现了。引擎只负责拿到原文，这里解析完回写。
+	// 歌词解析放在这里而不是引擎中：引擎是 is:inline 脚本、无法 import lrc.ts，
+	// 在其中另写解析器会产生重复实现。引擎只负责取得原文，这里解析完成后回写。
 	window.addEventListener("fm:lyrics-raw", (event) => {
 		const detail = (event as CustomEvent<{ raw?: string }>).detail;
 		manager()?.setLyrics(parseLrc(detail?.raw ?? ""));
@@ -608,7 +612,7 @@ export const player = {
 		return time;
 	},
 
-	/** 音乐页用的时间：展示的曲目不是当前曲目时钉在 0，免得歌词跟着别的歌走 */
+	/** 音乐页使用的时间：展示的曲目不是当前曲目时固定为初始位置，避免歌词跟随其他曲目 */
 	get stageTime(): number {
 		return isStageCurrent() ? time : 0;
 	},
@@ -621,7 +625,7 @@ export const player = {
 		return duration > 0 ? duration : (tracks[index]?.duration ?? 0);
 	},
 
-	/** 音乐页的时长：不是当前曲目时用 frontmatter 的时长，进度条停在 0 */
+	/** 音乐页的时长：不是当前曲目时使用 frontmatter 的时长，进度条停在起点 */
 	get stageDuration(): number {
 		return isStageCurrent() ? player.duration : (stageTrack?.duration ?? 0);
 	},
@@ -653,8 +657,8 @@ export const player = {
 	},
 
 	/**
-	 * 整份替换队列。本地曲目开 `crossOrigin`（能接频谱），网易云别开。
-	 * 队列 = [当前这首歌] 时就是「这一次只听这一首」。
+	 * 整份替换队列。本地曲目开启 `crossOrigin`（才能接入频谱），网易云轨道不开启。
+	 * 队列只包含当前曲目时，等效于「本次仅播放这一首」。
 	 */
 	setQueue(
 		list: MusicTrack[],
@@ -671,9 +675,10 @@ export const player = {
 		const api = manager();
 		if (!api) return;
 
-		// 本地曲目要接频谱。切到网易云歌单时元素会被整个换掉（新元素不在图谱里），
-		// 所以每次换上本地队列都补接一次——必须在开播之前，出声之后再接会卡一下
-		// （原因见 primeAnalyserOnFirstGesture）。云端曲目绝不能接：没有 CORS，会静音。
+		// 本地曲目需要接入频谱。切换到网易云歌单时元素会被整体替换（新元素不在图谱中），
+		// 因此每次换上本地队列都要补接一次——必须在开始播放之前，出声之后再接会产生
+		// 卡顿（原因见 primeAnalyserOnFirstGesture）。云端曲目绝不能接入：没有 CORS，
+		// 会导致静音。
 		if (nextSource === "local" && element) ensureAnalyser(element);
 
 		api.setPlaylist(
@@ -707,11 +712,10 @@ export const player = {
 		player.setQueue([track], 0, autoPlay, "local");
 	},
 
-	/** 索引页的封面播放键：正在放这一首就暂停/继续，否则重开 */
 	/**
-	 * 点列表里的一首：只负责「放这首」，不负责暂停。
-	 * 暂停/继续只归播放键（单曲页播放条、导航栏那份 widget）：点正在播放的那一行
-	 * 不会再把它停掉；暂停后再点则是继续，而不是从头重播。
+	 * 播放列表中的某一首：目标不是当前曲目时从头播放，是当前曲目时按暂停状态继续。
+	 * 暂停与继续统一由播放按键负责（单曲页播放条、导航栏播放器）：点击正在播放的行
+	 * 不会暂停，暂停后再次点击则继续而非从头播放。
 	 */
 	toggleTrack(track: MusicTrack): void {
 		if (player.track?.audio === track.audio) {
@@ -751,7 +755,7 @@ export const player = {
 	},
 
 	seek(seconds: number): void {
-		// 展示的曲目不是当前曲目时不要动全局播放器的进度
+		// 展示的曲目不是当前曲目时不应改动全局播放器的进度
 		if (stageTrack && !isStageCurrent()) return;
 
 		const clamped = Math.max(0, Math.min(seconds, player.duration || seconds));
@@ -835,8 +839,9 @@ export const player = {
 	},
 
 	/**
-	 * 自动估计（音频图谱报的值）：还没校准时采用；
-	 * 已校准但和读数差得过多（多半是换了输出设备）时先作废旧校准。
+	 * 自动估计（音频图谱报出的值）：尚未校准时采用；
+	 * 已校准但与读数相差超过 `LATENCY_STALE_THRESHOLD_S`（多为更换了输出设备）
+	 * 时先作废旧校准。
 	 */
 	estimateLatency(seconds: number): void {
 		if (!Number.isFinite(seconds) || seconds <= 0) return;

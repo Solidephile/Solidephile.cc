@@ -12,14 +12,14 @@ import { player } from "./player.svelte";
 /**
  * 横向频谱（canvas）
  *
- * 播放时才有内容；暂停后跑一小段让竖条自然落下去再停（不常驻 rAF）。
- * 移出视口（移动端滑到歌词屏、页面滚动）时 IntersectionObserver 直接暂停。
+ * 仅在播放期间绘制；暂停后继续运行短暂时间使竖条自然回落，随后停止，不常驻 rAF。
+ * 移出视口（移动端切换到歌词屏、页面滚动）时由 IntersectionObserver 直接暂停。
  *
- * 用 canvas 而不是一堆 DOM 元素：每帧改几十个 div 的 height 会触发布局重排，
- * 手机上会掉帧；canvas 一次重绘几乎没有成本。
+ * 使用 canvas 而非大量 DOM 元素：逐帧写入大量 div 的 height 会触发布局重排，
+ * 移动端因此掉帧；canvas 的单次重绘开销可以忽略。
  *
- * props 的默认值与 `musicVisualizerConfig` 保持一致：单曲页总会把完整配置展开传进来，
- * 默认值只在「单独使用 `<Spectrum />`」时生效，两套数值不一致会让人以为改配置没生效。
+ * props 的默认值与 `musicVisualizerConfig` 保持一致：单曲页总会展开并传入完整配置，
+ * 默认值仅在不带配置单独使用 `<Spectrum />` 时生效；两套取值不一致会让人误以为配置修改未生效。
  */
 let {
 	bars = 32,
@@ -37,21 +37,21 @@ let {
 	color?: string;
 	smoothing?: number;
 	peakDecay?: number;
-	/** 噪声底（0~1）：低于它的能量算静音，画成 0 */
+	/** 噪声底（0~1）：电平低于该值的频段视为静音，不产生高度 */
 	floor?: number;
-	/** 压缩曲线（>1 越压越狠）：调大能拉开高低差 */
+	/** 压缩曲线（>1 时压缩更强）：增大可拉开高低频段的差距 */
 	curve?: number;
 	fftSize?: number;
-	/** 倒影高度占柱高的比例，0 = 关闭 */
+	/** 倒影高度占柱高的比例，取 0 时不绘制倒影 */
 	reflect?: number;
 } = $props();
 
 /**
- * 竖条数量 / 画布几何：只取挂载时的配置值。
+ * 竖条数量与画布几何只在挂载时读取一次配置值。
  *
- * `levels` / `peaks` 是按 `count` 预分配的定长数组，运行中改 props 也不会重建，
- * 所以"只读一次"才是正确语义。用 `untrack` 把这个意图写明，同时消掉 Svelte 的
- * `state_referenced_locally` 警告（它提醒的是"普通读只捕获当下值，之后不跟随"）。
+ * `levels` / `peaks` 是按 `count` 预分配的定长数组，运行期修改 props 不会重建，
+ * 因此「只读取一次」是正确的语义。用 `untrack` 显式表达该意图，同时消除 Svelte 的
+ * `state_referenced_locally` 警告（该警告提示普通读取只捕获当下值、后续不再跟随）。
  */
 const count = untrack(() => Math.max(8, Math.min(96, Math.round(bars))));
 const barHeight = untrack(() => Math.max(8, height));
@@ -61,21 +61,21 @@ const reflectHeight = untrack(() =>
 const totalHeight = barHeight + reflectHeight;
 
 /**
- * 分析窗口（dB）。AnalyserNode 的默认窗口上限太低，音乐的低频峰常常越过它，
- * 被 clamp 成满值之后变化信息就全丢了——表现为「左边几根一直顶着天花板」。
+ * 分析窗口（dB）。AnalyserNode 的默认窗口上限偏低，音乐低频峰经常越过上限被 clamp
+ * 为满值，之后动态信息全部丢失——表现为靠前的若干根竖条长期顶在最大高度。
  */
 const MIN_DB = -90;
 const MAX_DB = -6;
 
-/** 频段范围：低于下限只是 DC / 次声波，分辨率也不够 */
+/** 频段范围：低于下限的成分只有 DC 与次声波，且该处频率分辨率不足 */
 const MIN_HZ = 40;
 const MAX_HZ = 11000;
 
 /**
- * 静音判定阈值：低于它视为没有内容，用来决定「暂停后落干净了、可以停 rAF」。
+ * 静音判定阈值：低于该值视为没有内容，仅用于判定暂停后电平已回落、可以停止 rAF。
  *
- * 注意它只服务于「停循环」这件事，**不要**拿它去决定画不画某一根柱子：柱子按
- * 实际电平给高度（不足 1px 就自然消失），中间没有 1px 的下限，安静段才不会闪烁。
+ * 该阈值只服务于「停止循环」这一件事，不参与决定单根竖条是否绘制：竖条高度直接取自
+ * 实际电平，不足一个像素时自然不可见，不设最小高度，安静段因此不会闪烁。
  */
 const ZERO_LEVEL = 0.01;
 
@@ -96,20 +96,20 @@ let cssWidth = 0;
 let fill = "#888";
 /** 上次重读主题色的时刻（毫秒），用于在 draw 里做节流兜底 */
 let colorSyncedAt = 0;
-/** 倒影的淡出渐变：目的是把下半部分"擦"掉，只留一点反光 */
+/** 倒影的淡出渐变：用 destination-out 擦除下半部分，仅保留靠近基线的反光 */
 let fade: CanvasGradient | null = null;
 let raf = 0;
 let lastFrame = 0;
 
-/** off = 不画；run = 播放中；settle = 暂停后让竖条落下去 */
+/** off = 不绘制；run = 播放中；settle = 暂停后等待竖条回落 */
 const mode = $derived(
 	failed || !onScreen ? "off" : player.stagePlaying ? "run" : "settle",
 );
 
 /**
- * 按真实采样率把频段对数分给 count 根竖条。
- * 不能用 `binCount ** (i/count)` 这类纯数学映射：低频处每段还不到一个 bin，
- * 前几根会全部落到同一个 bin 上（完全相同、同时饱和）。
+ * 按真实采样率把频段按对数分配给 count 根竖条。
+ * 不采用 `binCount ** (i/count)` 这类纯数学映射：低频处每段宽度不足一个 bin，
+ * 靠前的若干根竖条会落入同一个 bin，高度完全相同并同时饱和。
  */
 function rebuildBands(binCount: number, sampleRate: number): void {
 	const nyquist = sampleRate / 2;
@@ -122,7 +122,7 @@ function rebuildBands(binCount: number, sampleRate: number): void {
 	for (let i = 0; i < count; i += 1) {
 		const low = MIN_HZ * ratio ** (i / count);
 		const high = MIN_HZ * ratio ** ((i + 1) / count);
-		// floor/ceil 保证每段至少吃到 1 个 bin
+		// floor/ceil 保证每段至少覆盖一个 bin
 		const from = Math.max(1, Math.floor(toBin(low)));
 		const to = Math.max(from + 1, Math.ceil(toBin(high)));
 		bands[i * 2] = from;
@@ -160,27 +160,27 @@ function resize(): void {
 }
 
 /**
- * 重新读一次画布颜色。
+ * 重新读取一次画布颜色。
  *
- * canvas 不会跟着 CSS 变量走，只在尺寸变化时读一次不够：换明暗主题（改的是
- * `<html>` 的 class）和拖色相（`--hue` 写在 `<html>` 的内联 style 上）都不触发
- * resize，颜色会停在旧值——表现为「刷新之后才变色」。
+ * canvas 不会随 CSS 变量自动更新，仅在尺寸变化时读取一次并不充分：切换明暗主题
+ * （修改 `<html>` 的 class）与拖动色相（`--hue` 写在 `<html>` 的内联 style 上）
+ * 都不触发 resize，颜色会停留在旧值——表现为只有刷新页面之后才会变色。
  */
 function refreshColor(): void {
 	const element = canvas;
 	if (!element) return;
 
-	// 主题色是 oklch()：canvas 对它的支持不保证（不支持时 fillStyle 会被静默忽略、
-	// 颜色停在旧值，看起来就像「换主题色没生效」），所以先转成 rgb() 再存
+	// 主题色为 oklch()：canvas 对它的支持不保证（不支持时 fillStyle 被静默忽略、
+	// 颜色停留在旧值，表现为更换主题色未生效），因此先转换为 rgb() 再保存
 	fill = toCanvasColor(getComputedStyle(element).color);
 }
 
 function draw(): void {
 	if (!ctx || cssWidth <= 0) return;
 
-	// 主题色（拖色相 / 切明暗）随时可能被改，canvas 不会自己跟着 CSS 变量走。
-	// MutationObserver 负责即时刷新；这里再兜一层——每秒最多重读一次计算色，
-	// 漏了事件（或在暂停时才改了主题）也能在恢复绘制后一秒内自愈。
+	// 主题色（拖动色相 / 切换明暗）随时可能变化，canvas 不会自行跟随 CSS 变量。
+	// MutationObserver 负责即时刷新；此处再补充一层兜底，限制为每秒最多重读一次
+	// 计算色，遗漏事件（或仅在暂停期间修改主题）时，恢复绘制后也能自行校正。
 	const now = performance.now();
 	if (now - colorSyncedAt >= 1000) {
 		colorSyncedAt = now;
@@ -190,7 +190,7 @@ function draw(): void {
 	ctx.clearRect(0, 0, cssWidth, totalHeight);
 	ctx.fillStyle = fill;
 
-	// 柱子窄一点、缝宽一点，看起来更轻
+	// 竖条较窄、间隔较宽，视觉上更轻量
 	const slot = cssWidth / count;
 	const gap = Math.max(1, slot * 0.45);
 	const barWidth = Math.max(1, slot - gap);
@@ -198,15 +198,15 @@ function draw(): void {
 
 	ctx.globalAlpha = 0.9;
 	for (let i = 0; i < count; i += 1) {
-		// 高度 = 真实电平，不设 1px 下限：安静段柱子平滑缩到亚像素后自然看不见，
-		// 不会在阈值附近「有时画 1px、有时不画」地闪
+		// 高度取真实电平，不设最小高度：安静段竖条平滑收缩到亚像素后自然不可见，
+		// 不会在阈值附近出现「有时绘制、有时不绘制」的闪烁
 		const h = levels[i] * barHeight;
 		if (h < 0.5) continue;
 		ctx.fillRect(xOf(i), barHeight - h, barWidth, h);
 	}
 
-	// 峰值：一小段悬在柱子上方的短线。太贴近基线时干脆不画，
-	// 否则一条固定 2px 的线会在底部突然冒出来/消失
+	// 峰值：悬在竖条上方的一小段短线。峰值过低时不绘制，
+	// 否则一条固定高度的横线会在底部突然出现或消失
 	ctx.globalAlpha = 1;
 	for (let i = 0; i < count; i += 1) {
 		const peakY = peaks[i] * barHeight;
@@ -214,7 +214,7 @@ function draw(): void {
 		ctx.fillRect(xOf(i), Math.max(0, barHeight - peakY - 3), barWidth, 2);
 	}
 
-	// 倒影：把柱子以基线镜像画到下方，再用渐变把它擦淡
+	// 倒影：把竖条以基线为轴镜像绘制到下方，再用渐变降低其不透明度
 	if (reflectHeight > 0) {
 		ctx.globalAlpha = 0.4;
 		ctx.save();
@@ -240,7 +240,7 @@ function draw(): void {
 
 function tick(now: number): void {
 	raf = 0;
-	// dt 归一化成「一帧 = 1」，并设上限，防止切回标签页时一步跳完
+	// dt 归一化为以单帧为单位，并设上限，防止切回标签页时一次跳完
 	const dt = lastFrame > 0 ? Math.min(3, (now - lastFrame) / 16.667) : 1;
 	lastFrame = now;
 
@@ -252,17 +252,17 @@ function tick(now: number): void {
 			const from = bands[i * 2];
 			const to = bands[i * 2 + 1];
 
-			// 取段内**均值**而不是最大值：字节频谱里大多数 bin 都在高位，
-			// 取 max 会让每根条都顶到天花板，看起来"全都一样高"
+			// 取段内均值而非最大值：字节频谱中多数 bin 处于高位，
+			// 取最大值会使每根竖条都达到满值，视觉高度趋于一致
 			let sum = 0;
 			for (let b = from; b < to; b += 1) sum += freq[b];
 			const mean = sum / Math.max(1, to - from) / 255;
 
-			// 先减噪声底、再上压缩曲线，把高位那一小段拉开
+			// 先减去噪声底，再应用压缩曲线，拉开高位区间的差异
 			const shaped = Math.max(0, mean - floor) / span;
 			const target = Math.min(1, shaped ** curve);
 
-			// 起得快、落得慢，打击感更明显
+			// 上升快、下落慢，瞬态变化更明显
 			const rate = (target > levels[i] ? 0.55 : 0.2) * dt;
 			levels[i] += (target - levels[i]) * Math.min(1, rate);
 		}
@@ -280,8 +280,8 @@ function tick(now: number): void {
 
 	draw();
 
-	// 暂停后落干净就停掉，不常驻 rAF；停之前把画布清空，
-	// 免得最后一帧的 1px 柱子/峰值线留在那里（暂停时看着像"频谱没消失"）
+	// 暂停后电平回落完成即停止循环，不常驻 rAF；停止之前清空画布，
+	// 避免最后一帧的残余竖条与峰值线留在画面上（暂停时看起来像频谱没有消失）
 	if (!player.stagePlaying && idle) {
 		clearCanvas();
 		return;
@@ -291,7 +291,7 @@ function tick(now: number): void {
 
 function start(): void {
 	if (raf || !canvas) return;
-	// 恢复绘制前先读一次颜色：暂停期间改了主题就当场上色，不用等兜底的 1 秒
+	// 恢复绘制前先重读一次颜色：暂停期间变更的主题色可立即生效，不必等待兜底的节流周期
 	refreshColor();
 	lastFrame = 0;
 	raf = requestAnimationFrame(tick);
@@ -302,7 +302,7 @@ function stop(): void {
 	raf = 0;
 }
 
-/** 整块清空（暂停落干净后调用，别留最后一帧的残影） */
+/** 整块清空画布（暂停且电平回落完成后调用，避免残留最后一帧的内容） */
 function clearCanvas(): void {
 	if (!ctx || cssWidth <= 0) return;
 	ctx.clearRect(0, 0, cssWidth, totalHeight);
@@ -318,8 +318,8 @@ function setup(): void {
 		return;
 	}
 
-	// 媒体走的就是这个图谱，顺手把它的输出延迟当自动估计交出去
-	// （已经测过的话播放器会忽略）
+	// 媒体输出经过的就是该图谱，因此把它的输出延迟作为自动估计交给播放器
+	// （若已有实测值，播放器会忽略该估计）
 	player.estimateLatency(contextLatency(node.context));
 
 	analyser = node;
@@ -364,7 +364,7 @@ onMount(() => {
 	);
 	intersectionObserver.observe(parent);
 
-	// 主题色变化：换明暗主题改的是 <html> 的 class，拖色相改的是 <html> 的内联 style
+	// 主题色变化：切换明暗主题修改的是 <html> 的 class，拖动色相修改的是 <html> 的内联 style
 	let colorPending = false;
 	const themeObserver = new MutationObserver(() => {
 		if (colorPending) return;
@@ -372,8 +372,8 @@ onMount(() => {
 		requestAnimationFrame(() => {
 			colorPending = false;
 			refreshColor();
-			// 暂停时 rAF 已经停了，画布不会自己重画：补一帧，颜色立刻跟随，
-			// 不然要等到下次播放/resize 才更新
+			// 暂停时 rAF 已停止，画布不会自行重绘：此处补画一帧使颜色立即跟随，
+			// 否则要等到下次播放或 resize 才会更新
 			if (!raf) draw();
 		});
 	});
@@ -405,8 +405,8 @@ onMount(() => {
 
 <style>
 	/*
-	 * 宽度收窄到和进度条对齐：进度条那一行左右各有一段时间文字，
-	 * 让频谱和滑条两端齐平，看起来才是一组。
+	 * 宽度收窄到与进度条对齐：进度条所在行左右各有一段时间文字，
+	 * 使频谱与滑条两端齐平，二者在视觉上归属同一组。
 	 */
 	.spectrum {
 		width: calc(100% - 4.4rem);

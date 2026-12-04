@@ -1,8 +1,9 @@
 /**
  * 节拍计算
  *
- * 先假定等间距：第 n 拍落在 `offset + n * (60 / bpm)` 秒（offset 是第一拍的位置）。
- * 绝大多数流行曲成立；遇到变速曲再把 beats 数组加进来，调用方只认这里的返回结构。
+ * 先假定节拍等间距：第 n 拍落在 `offset` 之后第 n 个拍长处，拍长由 BPM 换算，
+ * `offset` 为第一拍的位置。该假设对绝大多数流行曲成立；遇到变速曲时再引入 beats 数组，
+ * 调用方只依赖这里返回的结构。
  */
 
 export type BeatState = {
@@ -18,7 +19,7 @@ export type BeatState = {
 
 export function beatState(
 	time: number,
-	/** 缺省 = 这首歌没有节拍信息（网易云的曲目），直接不渲染节拍特效 */
+	/** 缺省表示该曲目没有节拍信息（网易云曲目），此时不渲染节拍特效 */
 	bpm: number | undefined,
 	offset: number | undefined,
 ): BeatState | null {
@@ -33,21 +34,21 @@ export function beatState(
 }
 
 /**
- * 当前这一拍的触发时刻（秒）。
+ * 计算当前这一拍的触发时刻（秒）。
  *
- * 节拍特效的「是否该闪」要按**触发时刻**判断，而不是按下帧时刻：时间戳放在拍子上时，
- * 开始那一刻正好踩在拍点、判定成立；结束那一拍的闪也能在区间之后按自己的衰减收完，
- * 不会被硬切掉。
+ * 节拍特效是否触发按触发时刻判断，而非按当前帧时刻：当时间戳正好落在拍点上时，
+ * 起始时刻恰好位于拍点、判定成立；结束那一拍的闪烁也能在其区间之后按自身衰减完成，
+ * 不会被直接截断。
  */
 export function beatTriggerTime(state: BeatState, time: number): number {
 	return time - state.phase * state.spb;
 }
 
 /**
- * 触发时刻是否落在特效区间内（闭区间）。
+ * 判断触发时刻是否落在特效区间内（闭区间）。
  *
- * `windows` 为空表示没有配置，全曲都显示特效（保持原来的行为）。
- * 反向区间（结束早于开始）按大小互换，单点区间也算命中。
+ * `windows` 为空表示未配置，全曲都显示特效（保持原有行为）。
+ * 反向区间（结束早于开始）按数值大小互换端点，单点区间同样判定为命中。
  */
 export function inEffectWindow(
 	windows: readonly (readonly number[])[] | undefined,

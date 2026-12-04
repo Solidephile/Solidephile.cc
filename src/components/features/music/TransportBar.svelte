@@ -6,21 +6,21 @@ import { prepareAnalyser } from "./audio-context";
 import { type PlayMode, player } from "./player.svelte";
 
 /**
- * 播放控制条（进度 + 时间 + 上一首/播放/下一首）
+ * 播放控制条（进度、时间、上一首 / 播放 / 下一首）
  *
- * 它不持有 `<audio>`：音频归导航栏那份全局播放器，切页不断。这里只读页面态
- * （`stageTime` / `stageDuration`），操作也交给全局播放器。
+ * 本组件不持有 `<audio>`：音频由导航栏的全局播放器持有，切页不中断。此处只读取页面态
+ * （`stageTime` / `stageDuration`），操作也委托给全局播放器。
  *
- * 拖动进度条时只改显示、松手才 seek：手感更像桌面播放器，也避免按住时每一帧都发
- * 一次 Range 请求。结束拖动挂在 window 的 pointerup / pointercancel 上，指针移出
- * 元素再松手、触屏被浏览器接管都能收尾。
+ * 拖动进度条时仅更新显示，松手后才执行 seek：交互更接近桌面播放器，同时避免按住期间
+ * 每帧都发出一次 Range 请求。拖动结束的监听挂在 window 的 pointerup / pointercancel 上，
+ * 指针移出元素后松手、或触屏手势被浏览器接管时都能正确收尾。
  */
 let { crossOrigin = false }: { crossOrigin?: boolean } = $props();
 
 /**
  * 播放模式的图标与文案。
- * 图标走离线图标集（material-symbols 的 repeat / repeat-one / shuffle 已加进
- * icons-data.json），和旧 widget 的 repeat 按钮是同一套字形。
+ * 图标取自离线图标集（material-symbols 的 repeat / repeat-one / shuffle 已收录在
+ * icons-data.json 中），与旧 widget 的 repeat 按钮使用同一套字形。
  */
 const MODE_META: Record<PlayMode, { label: string; icon: string }> = {
 	list: { label: "列表循环", icon: "material-symbols:repeat-rounded" },
@@ -62,7 +62,7 @@ function beginDrag(event: Event & { currentTarget: HTMLInputElement }): void {
 
 function handleInput(event: Event & { currentTarget: HTMLInputElement }): void {
 	const value = Number(event.currentTarget.value);
-	// 指针拖动中只预览；键盘方向键（不在拖）直接生效
+	// 指针拖动期间仅预览；键盘方向键不在拖动中，直接生效
 	if (dragging) {
 		dragValue = value;
 		return;
@@ -71,7 +71,7 @@ function handleInput(event: Event & { currentTarget: HTMLInputElement }): void {
 }
 
 function commitSeek(value?: number): void {
-	// change 带的是输入框当前值，优先用它（指针在窗口外松开时更准）
+	// change 事件携带输入框当前值，优先采用（指针在窗口外松开时更准确）
 	if (typeof value === "number") dragValue = value;
 	if (!dragging) return;
 	dragging = false;
@@ -79,11 +79,12 @@ function commitSeek(value?: number): void {
 }
 
 /**
- * 播放键：不是当前曲目就先接管队列（本地曲目 = 整份本地歌单，从这一首开始），否则播放/暂停。
+ * 播放键：若目标不是当前曲目，先接管队列（本地曲目以整份本地歌单为队列，并从该曲开始），
+ * 否则执行播放 / 暂停。
  *
- * 频谱开着时先把元素接进音频图谱、等 context 真的跑起来，再开始播放：中途改路由或
- * context 还没渲染就开播，会让媒体渲染器重连一次，这一次播放和时钟错开（节拍器和
- * 格子偏早），暂停再播才恢复。
+ * 频谱开启时先把音频元素接入音频图谱、等待 context 实际运行后再开始播放：在路由切换期间
+ * 或 context 未就绪时开播，媒体渲染器会重新连接一次，该次播放与时钟产生偏移（节拍器与
+ * 格子偏早），需暂停后重新播放才恢复。
  */
 async function togglePlayback(): Promise<void> {
 	player.connect();
@@ -190,7 +191,7 @@ async function togglePlayback(): Promise<void> {
 		letter-spacing: 0.02em;
 	}
 
-	/* 自绘进度条：细轨 + 悬停才出现的拇指 */
+	/* 自绘进度条：细轨道与仅在悬停时出现的滑块 */
 	.seek {
 		-webkit-appearance: none;
 		appearance: none;
@@ -198,8 +199,8 @@ async function togglePlayback(): Promise<void> {
 		height: 18px;
 		margin: 0;
 		background: transparent;
-		/* input 默认不继承文字色（UA 会给 fieldtext），轨道用 currentColor 混出来的
-		   颜色会因此在深色模式下变成深灰，所以显式给一个 */
+		/* input 默认不继承文字色（UA 会赋值为 fieldtext），轨道由 currentColor 混合出的
+		   颜色在深色模式下因此变为深灰，故此处显式指定 */
 		color: var(--music-ink);
 		cursor: pointer;
 	}
@@ -269,8 +270,8 @@ async function togglePlayback(): Promise<void> {
 		gap: 1.15rem;
 	}
 
-	/* 播放模式钉在控制行左端（和旧 widget 的 repeat 同位）：它是绝对定位，
-	   所以 上一首/播放/下一首 这三个仍然精确居中 */
+	/* 播放模式固定在控制行左端（与旧 widget 的 repeat 位置相同）：该按钮为绝对定位，
+	   因此上一首 / 播放 / 下一首 三者仍精确居中 */
 	.mode {
 		position: absolute;
 		left: 0;
@@ -284,11 +285,11 @@ async function togglePlayback(): Promise<void> {
 		border: 0;
 		border-radius: 50%;
 		background: transparent;
-		/* 图标尺寸写在按钮的 font-size 上：Icon 是子组件，它生成的 <svg> 拿不到
-		   本组件的作用域类名，写在图标上不会生效 */
+		/* 图标尺寸设置在按钮的 font-size 上：Icon 是子组件，其生成的 <svg> 无法获得
+		   本组件的作用域类名，设置在图标上不会生效 */
 		font-size: 1.4rem;
-		/* 和旧 widget 的 repeat 用同一个「次要图标色」：--content-meta（浅色下 0.7 黑、
-		   深色下 0.6 白）。以前用 --music-ink + opacity .7，深色模式下比 widget 亮一档。 */
+		/* 与旧 widget 的 repeat 使用同一个「次要图标色」：--content-meta（由主题定义的黑 / 白
+		   不透明度）。此前使用 --music-ink 加透明度，深色模式下比 widget 更亮。 */
 		color: var(--content-meta);
 		cursor: pointer;
 		transition:
@@ -296,7 +297,7 @@ async function togglePlayback(): Promise<void> {
 			transform 150ms ease;
 	}
 
-	/* 非默认模式（单曲循环 / 随机）用强调色，和旧 widget 的 repeat 一致 */
+	/* 非默认模式（单曲循环 / 随机）使用强调色，与旧 widget 的 repeat 一致 */
 	.mode[data-active="true"] {
 		color: var(--music-accent);
 	}
@@ -325,13 +326,13 @@ async function togglePlayback(): Promise<void> {
 			color 150ms ease;
 	}
 
-	/* 上一首 / 下一首：图标和旧播放器同一套（material-symbols rounded），
-	   响应也对齐旧播放器：悬停只变色、按下缩放。
-	   尺寸写在按钮的 font-size 上，不要写在图标上：Icon 是子组件，它生成的 <svg>
-	   拿不到本组件的作用域类名（`class="skip-icon"` + `.skip-icon{}` 不会命中，图标
-	   会退回继承的 16px，也就是之前「图标很小」的原因）。svg 自身是 width/height=1em。
-	   material 的 play / skip 字形在 viewBox 里只占中间一小块，所以字号要接近按钮
-	   尺寸，比例才和旧播放器一致。 */
+	/* 上一首与下一首：图标与旧播放器一致（material-symbols rounded），
+	   交互反馈也与旧播放器对齐：悬停只变色、按下缩放。
+	   尺寸需设置在按钮的 font-size 上，设置在图标元素上不会生效：Icon 是子组件，其生成的
+	   <svg> 无法命中本组件的作用域类名（`class="skip-icon"` 配 `.skip-icon{}` 不会生效，
+	   图标会退回继承的字号，这也是此前图标偏小的原因）。svg 自身尺寸为 em。
+	   material 的 play / skip 字形在 viewBox 中只占中间一小块，因此字号需接近按钮
+	   尺寸，比例才与旧播放器一致。 */
 	.skip {
 		height: 2.5rem;
 		width: 2.5rem;
@@ -354,8 +355,8 @@ async function togglePlayback(): Promise<void> {
 		opacity: 0.25;
 	}
 
-	/* 播放键：保留本站的设计（主题色实心圆 + 反色图标）。
-	   字号同理要偏大，比例才和旧播放器的小圆按钮一致 */
+	/* 播放键：保留本站的设计（主题色实心圆与反色图标）。
+	   字号同样需偏大，比例才与旧播放器的小圆按钮一致 */
 	.play {
 		height: 3.5rem;
 		width: 3.5rem;

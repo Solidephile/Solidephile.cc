@@ -482,6 +482,14 @@ const ogImageAlt = propsOgImageAlt ?? pageTitle;
           document.documentElement.setAttribute("data-banner-title-enabled", bannerTitleEnabled);
         }
       })();
+
+      // 歌曲配色开关：只有明确关闭时才写标记。舞台与歌词据此在 hydration 之前就回退到
+      // 主题色，不会先按歌曲配色绘制一帧（状态由 MusicStage 的开关维护，语义相同）
+      (function applyMusicColors() {
+        if (localStorage.getItem("music-stage-colors") === "0") {
+          document.documentElement.setAttribute("data-music-colors", "off");
+        }
+      })();
     </script>
     <style
       define:vars={{

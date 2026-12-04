@@ -9,12 +9,12 @@ import type { MusicListEntry } from "@/types/music";
 import { getLocalMusicTracks } from "@/utils/music-list";
 import "@/styles/pages/common.css";
 
-// 页面开关：关掉时导航项也会自动隐藏（nav-menu-utils 读同一个 key）
+// 页面开关：关闭时导航项也会自动隐藏（nav-menu-utils 读取同一个 key）
 if (!siteConfig.pages.music) {
 	return Astro.redirect("/404/");
 }
 
-/** 顺序与播放队列一致（frontmatter 的 order 手动排序） */
+/** 顺序与播放队列一致（由 frontmatter 的 order 手动排序） */
 const tracks = await getLocalMusicTracks();
 
 const list: MusicListEntry[] = tracks.map((track) => ({

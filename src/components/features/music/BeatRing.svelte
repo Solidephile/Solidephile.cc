@@ -3,15 +3,15 @@ import { beatState, beatTriggerTime, inEffectWindow } from "@/utils/beat-utils";
 import { player } from "./player.svelte";
 
 /**
- * 四等分节拍环：一拍亮一格，从右上起顺时针。
+ * 四等分节拍环：每拍点亮一格，自右上起顺时针推进。
  *
- * 几何全部由 `size` / `stroke` / `gap` 算出来，改参数不用手工调弧线。
+ * 几何完全由 `size` / `stroke` / `gap` 推导，调整参数不需要手工编辑弧线。
  *
- * 缝不是「把圆弧两端各缩一点角度」——那样两条边是两根半径，会在圆心相交，
- * 看着是楔形的。这里四段都按整个象限画满，再用一个旋转的矩形遮罩把缝切出来：
- * 矩形的两条长边平行，切出来的接缝边界才平行。`gap` 直接是缝宽（px）。
+ * 接缝不采用「将圆弧两端各收缩一段角度」的做法：该做法产生的两条边为半径方向，
+ * 会在圆心相交，视觉上呈楔形。此处四段均按整个象限绘制，再用旋转矩形遮罩切出接缝：
+ * 矩形两条长边平行，切出的接缝边界才平行。`gap` 即接缝宽度（px）。
  *
- * 只在「换格」时才写 DOM，不做逐帧动画。
+ * 仅在「换格」时写入 DOM，不进行逐帧动画。
  */
 let {
 	size = 30,
@@ -31,7 +31,7 @@ let {
 const geometry = $derived.by(() => {
 	const center = size / 2;
 	const radius = Math.max(3, center - stroke / 2 - 1);
-	// 遮罩槽在径向上要比环线长，保证整条缝都被切干净
+	// 遮罩槽在径向上需长于环线宽度，以保证整条接缝被完全切除
 	const reach = radius + stroke;
 
 	const pointAt = (deg: number): [number, number] => {
@@ -50,16 +50,16 @@ const geometry = $derived.by(() => {
 	return {
 		center,
 		reach,
-		// 从「右上」开始顺时针：每一格画满一个象限，缝交给遮罩
+		// 自右上起顺时针：每一格画满一个象限，接缝由遮罩切出
 		arcs: [-1, 0, 1, 2].map((quadrant) =>
 			arc(quadrant * 90, (quadrant + 1) * 90),
 		),
-		// 四个接缝的中心角度（右 / 下 / 左 / 上）
+		// 四个接缝的中心角度（右、下、左、上）
 		seams: [0, 90, 180, 270],
 	};
 });
 
-/** 当前亮第几格；没在播放、或当前拍的触发时刻不在特效区间内时 -1（全部熄灭） */
+/** 当前点亮的格序号；未播放、或该拍的触发时刻不在特效区间内时返回负值表示全部熄灭 */
 const active = $derived.by(() => {
 	const track = player.stageTrack;
 	if (!track || !player.stagePlaying) return -1;
@@ -68,7 +68,7 @@ const active = $derived.by(() => {
 	const beat = beatState(time, track.bpm, player.stageOffset);
 	if (!beat) return -1;
 
-	// 按这一拍的触发时刻判定：时间戳正好落在拍子上时，开始/结束那一拍都会亮
+	// 按这一拍的触发时刻判定：时间戳正好落在拍点上时，开始与结束那一拍都会点亮
 	if (!inEffectWindow(effects, beatTriggerTime(beat, time))) return -1;
 
 	return ((beat.beat % 4) + 4) % 4;
@@ -83,7 +83,7 @@ const active = $derived.by(() => {
 	style:--ring-stroke={`${stroke}px`}
 >
 	<defs>
-		<!-- 四条直边槽切出接缝：矩形长边平行，缝的两侧才是平行的 -->
+		<!-- 四条直边槽切出接缝：矩形长边平行，接缝两侧因此平行 -->
 		<mask
 			id="beat-ring-seam-mask"
 			maskUnits="userSpaceOnUse"
@@ -125,7 +125,7 @@ const active = $derived.by(() => {
 		stroke: color-mix(in oklab, var(--music-ink) 20%, transparent);
 		stroke-width: var(--ring-stroke);
 		stroke-linecap: butt;
-		/* 熄灭慢、点亮快 */
+		/* 熄灭较慢、点亮较快 */
 		transition: stroke 280ms ease-out;
 	}
 

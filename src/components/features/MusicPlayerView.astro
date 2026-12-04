@@ -4,18 +4,18 @@ import I18nKey from "@/i18n/i18nKey";
 import { i18n } from "@/i18n/translation";
 import { LYRIC_LEAD_MS } from "@/utils/lrc";
 
-// MusicPlayer 的视图控制脚本只需要发一份：页面上可能同时有导航栏面板和侧栏
-// 两个 widget，脚本内容除 widgetId 外完全一致。这里统一发一次，由脚本自己
-// 遍历所有 .music-player-widget 初始化。
+// MusicPlayer 的视图控制脚本只需输出一份：页面可能同时存在导航栏面板与侧栏
+// 两个 widget，除 widgetId 外脚本内容完全一致。此处统一输出一次，由脚本自行
+// 遍历所有 .music-player-widget 完成初始化。
 //
-// 必须保持 is:inline 且不加 data-swup-ignore-script：@swup/scripts-plugin 会在
-// content:replace 时重新执行全文档的内联脚本，侧栏 widget 换页后靠这个重跑完成
-// 初始化；改成 bundled module 只会执行一次，会静默失效。
+// 该脚本必须保持 is:inline 且不添加 data-swup-ignore-script：@swup/scripts-plugin
+// 会在 content:replace 时重新执行全文档的内联脚本，侧栏 widget 换页后依赖这次
+// 重跑完成初始化；改为 bundled module 只会执行一次，初始化将不再发生。
 const config = musicPlayerConfig;
 
 const viewConfigStr = JSON.stringify({
 	showLyrics: config.showLyrics ?? true,
-	// 与单曲页共用同一提前量，不在 inline 脚本中重复定义
+	// 与单曲页共用同一提前量，避免在 inline 脚本中重复定义该值
 	lyricLeadMs: LYRIC_LEAD_MS,
 	i18n: {
 		noPlaying: i18n(I18nKey.musicNoPlaying),
@@ -33,12 +33,12 @@ const viewConfigStr = JSON.stringify({
 });
 ---
 
-<!-- 播放列表条目模板：所有 widget 共用一份 -->
+<!-- 播放列表条目模板：所有 widget 共用该模板 -->
 <template id="playlist-item-template">
 <div class="playlist-item flex items-center gap-3 p-2 rounded-lg cursor-pointer hover:bg-neutral-50 dark:hover:bg-white/5 transition-colors group">
     <div class="w-8 h-8 rounded-md overflow-hidden shrink-0 relative bg-neutral-200 dark:bg-neutral-700">
         <img src="" class="item-cover w-full h-full object-cover" loading="lazy" alt="" />
-        <!-- Active Indicator overlay with animated equalizer / play icon -->
+        <!-- 当前条目的叠加层：播放中显示均衡器动画，暂停时显示播放图标 -->
         <div class="item-active-overlay absolute inset-0 bg-(--primary)/20 hidden items-center justify-center">
             <div class="eq-bars flex items-end gap-[2px] h-3.5">
                 <span class="eq-bar w-[3px] bg-(--primary) rounded-sm"></span>
@@ -87,7 +87,7 @@ const viewConfigStr = JSON.stringify({
     }
 
     function initWidget(widget) {
-        // ── UI element refs ──────────────────────────────────────
+        // ── UI 元素引用 ──────────────────────────────────────────
         var ui = {
             widget: widget,
             loading: widget.querySelector('.music-loading'),
@@ -120,22 +120,22 @@ const viewConfigStr = JSON.stringify({
             itemTemplate: document.getElementById('playlist-item-template')
         };
 
-        // Verify critical elements
+        // 校验关键元素是否存在，任一缺失即放弃该 widget 的初始化
         var _critical = [ui.btnPlay, ui.btnRepeat,
             ui.btnDrawer, ui.btnLrc, ui.lrcDrawer, ui.lrcContainer,
             ui.progressContainer, ui.btnNext, ui.btnPrev, ui.loading,
             ui.cover, ui.title, ui.artist, ui.playlistContainer, ui.itemTemplate];
         if (_critical.some(function(el) { return !el; })) return;
 
-        // ── Local state (drawers, user scrolling, virtual scroll) ──
+        // ── 局部状态（抽屉、用户滚动、虚拟滚动） ────────────────
         var ITEM_H = 42;
         var OVERSCAN = 8;
         var local = {
             isUserScrolling: false,
-            /** 正在拖进度条：此刻别让 fm:time 把预览位置拽回去 */
+            /** 进度条拖动中：此期间 fm:time 不得回写预览位置 */
             isSeeking: false,
             scrollTimeout: null,
-            /** 标题轮播：定时器 / 当前文字 / 上次量到的宽度 / 隐藏时的重试次数 */
+            /** 标题轮播的局部状态：定时器、当前文字、上次测量的宽度、隐藏状态下的重试次数 */
             titleTimer: 0,
             titleFadeTimer: 0,
             fadeRaf: 0,
@@ -144,15 +144,15 @@ const viewConfigStr = JSON.stringify({
             titleRetries: 0,
             resizeTimer: 0,
             destroyed: false,
-            /** 控制器解析好的结构化歌词；抽屉只用 t / text / translation，颜色统一走主题色 */
+            /** 控制器解析完成的结构化歌词；抽屉只使用 t / text / translation，颜色统一取主题色 */
             lyrics: [],
             currentLrcIndex: -1,
-            /** 歌词时钟：timeupdate 每 ~250ms 才来一次，靠它插值出连续时间 */
+            /** 歌词时钟：timeupdate 的触发频率远低于动画帧率，以它的事件时间为基准插值出连续时间 */
             lrcBase: 0,
             lrcBaseAt: 0,
             lrcPlaying: false,
             lrcRaf: 0,
-            /** 呈现延迟（秒）：与单曲页同一个补偿量，见 readPresentationLatency */
+            /** 呈现延迟（秒）：与单曲页同一补偿量，由 readPresentationLatency 读取 */
             latency: 0,
             vs: {
                 playlist: [],
@@ -165,7 +165,7 @@ const viewConfigStr = JSON.stringify({
             }
         };
 
-        // ── UI update functions ──────────────────────────────────
+        // ── UI 更新函数 ──────────────────────────────────────────
         function setLoading(bool) {
             if (bool) {
                 ui.loading.classList.remove('opacity-0', 'pointer-events-none');
@@ -192,7 +192,7 @@ const viewConfigStr = JSON.stringify({
                 ui.btnPlay.setAttribute('aria-label', cfg.i18n.play);
                 ui.btnPlay.title = cfg.i18n.play;
             }
-            // Toggle eq-bars / play icon in playlist
+            // 切换播放列表中当前条目的均衡器动画与播放图标
             var activeItems = ui.playlistContainer.querySelectorAll('.playlist-item[aria-current="true"]');
             activeItems.forEach(function (item) {
                 var eqBars = item.querySelector('.eq-bars');
@@ -230,9 +230,9 @@ const viewConfigStr = JSON.stringify({
         }
 
         /**
-         * 上一首 / 下一首：队列里只剩一首时禁用。
-         * 引擎的 playNext 是取模绕回，只有一首时点下去就是「重播同一首」，
-         * 看起来像按钮坏了；单曲页那边一直是这个规则，这里对齐。
+         * 上一首 / 下一首按钮：队列中只有一首时禁用。
+         * 引擎的 playNext 采用取模绕回，队列只有一首时触发等价于重播同一首，
+         * 与按钮禁用状态不符；单曲页沿用同一规则，此处保持一致。
          */
         function updateSkipUI(count) {
             var single = !(count > 1);
@@ -241,15 +241,15 @@ const viewConfigStr = JSON.stringify({
         }
 
         // ── 标题轮播（长歌名） ───────────────────────────────────
-        // 省略号静止 → 开始左滚（左淡出从 0 长到 16px，跟着文字一起展开）→
-        // 字滚完、空白经过左边缘时左淡出收掉（切换落在空白上，看不见）→
-        // 无缝停在歌名开头 → 停一下 → 左淡出再从 0 长出、继续滚。
-        // 参数都集中在这里。
-        var TITLE_PAUSE_MS = 2000;         // 初始 / 循环点的静止时长
-        var TITLE_SPEED = 30;              // px/s
-        var TITLE_GAP_RATIO = 1 / 3;       // 尾部空白 = 标题区可见宽度 × 1/3
+        // 省略号静止 → 开始左滚（左淡出宽度从零增长到 --mt-fade 的上限，与文字同步展开）→
+        // 文字全部滚过、空白经过左边缘时收起左淡出（切换发生在空白处，不可见）→
+        // 无缝停在歌名开头 → 停顿 → 左淡出重新展开并继续滚动。
+        // 相关参数集中在此处定义。
+        var TITLE_PAUSE_MS = 2000;         // 初始停顿与循环点停顿的时长
+        var TITLE_SPEED = 30;              // 滚动速度，单位 px/s
+        var TITLE_GAP_RATIO = 1 / 3;       // 尾部空白宽度相对标题区可见宽度的比例
 
-        /** 渐变宽度以 CSS 里的 --mt-fade 为准，脚本只负责让左侧从 0 长到它 */
+        /** 渐变宽度以 CSS 中的 --mt-fade 为准，脚本只负责让左侧淡出宽度从零增长到该值 */
         function titleFadeWidth() {
             var n = parseFloat(getComputedStyle(ui.titleViewport).getPropertyValue('--mt-fade'));
             return isNaN(n) ? 16 : n;
@@ -276,9 +276,9 @@ const viewConfigStr = JSON.stringify({
         }
 
         /**
-         * 左侧淡出从 0 长到一个渐变宽。宽度取「左边缘已经切掉的文字量」：
-         * 滚动刚开始时切掉 0px（不该有淡出），随文字左移按 30px/s 长到上限，
-         * 所以视觉上是文字自己滑进渐变里，而不是渐变突然出现。
+         * 左侧淡出宽度从零增长到一个渐变宽。宽度取「左边缘已经裁掉的文字量」：
+         * 滚动刚开始时被裁掉的文字量为零（此时不应出现淡出），随文字左移按
+         * TITLE_SPEED 增长到上限，视觉上表现为文字滑入渐变，而不是渐变突然出现。
          */
         function growLeftFade() {
             var vp = ui.titleViewport;
@@ -292,7 +292,7 @@ const viewConfigStr = JSON.stringify({
             var t0 = performance.now();
             function step(now) {
                 if (local.destroyed) return;
-                // rAF 的时间戳可能比调用时的 performance.now() 早一点，别把宽度算成负数
+                // rAF 的时间戳可能早于调用时的 performance.now()，对差值取下限以避免宽度为负
                 var cut = Math.max(0, ((now - t0) / 1000) * TITLE_SPEED);
                 var fade = cut < max ? cut : max;
                 vp.style.setProperty('--mt-fade-l', fade.toFixed(2) + 'px');
@@ -301,7 +301,7 @@ const viewConfigStr = JSON.stringify({
             local.fadeRaf = requestAnimationFrame(step);
         }
 
-        /** 空白贴左：左边缘没有可淡出的字了，直接收掉（这一步看不见） */
+        /** 空白贴近左边缘：该处已无被裁切的文字，直接将淡出宽度归零（此变化不可见） */
         function hideLeftFade() {
             if (local.fadeRaf) {
                 cancelAnimationFrame(local.fadeRaf);
@@ -310,7 +310,7 @@ const viewConfigStr = JSON.stringify({
             ui.titleViewport.style.setProperty('--mt-fade-l', '0px');
         }
 
-        /** 标题的唯一写入口：先恢复省略号状态，再按需排一次轮播 */
+        /** 标题文字的唯一写入口：先恢复省略号状态，再按需安排一次轮播 */
         function setTitleText(text) {
             stopTitleMarquee();
             local.titleText = text;
@@ -326,16 +326,16 @@ const viewConfigStr = JSON.stringify({
             if (local.destroyed || !local.titleText || !ui.titleViewport) return;
 
             var width = ui.titleViewport.clientWidth;
-            // 隐藏的 widget（display:none）量不到宽度：稍后重试，别当场放弃
+            // widget 处于 display:none 时量不到宽度：延迟重试，而不是立即放弃
             if (width === 0) {
                 if (local.titleRetries++ < 20) {
                     local.titleTimer = setTimeout(startTitleMarquee, 500);
                 }
                 return;
             }
-            // 系统开了「减少动态效果」就退回省略号，不滚
+            // 系统启用「减少动态效果」时退回省略号显示，不启动滚动
             if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
-            // 放得下就没有轮播的必要
+            // 文字宽度未超出可用宽度时无需轮播
             if (ui.title.scrollWidth <= width + 1) return;
 
             var textWidth = ui.title.scrollWidth;
@@ -347,7 +347,7 @@ const viewConfigStr = JSON.stringify({
                 var seg = document.createElement('span');
                 seg.className = 'mt-seg';
                 seg.textContent = local.titleText;
-                // 第二份只是为了让循环无缝，读屏别读两遍
+                // 第二份文字仅用于无缝循环，标记 aria-hidden 以避免被读屏重复朗读
                 if (i > 0) seg.setAttribute('aria-hidden', 'true');
                 var space = document.createElement('span');
                 space.className = 'mt-gap';
@@ -361,9 +361,9 @@ const viewConfigStr = JSON.stringify({
             local.titleWidth = width;
             ui.titleViewport.classList.add('is-marquee');
 
-            // 滚动距离 = 一份文字 + 一段空白；轨道宽度正好是它的 2 倍，
-            // 所以 translateX(-50%) 恰好停在「下一份文字的开头贴左」的位置。
-            // fadeAt：字全部越过左边缘的时刻（此时左边缘只剩空白，收起左淡出看不见）
+            // 滚动距离为一份文字加一段空白；轨道由该距离重复拼接而成，
+            // 因此 translateX(-50%) 恰好停在「下一份文字的开头贴左」的位置。
+            // fadeAt：文字全部越过左边缘的时刻（此时左边缘只剩空白，收起左淡出不可见）
             scrollTitleLoop(
                 track,
                 (textWidth / TITLE_SPEED) * 1000,
@@ -372,26 +372,26 @@ const viewConfigStr = JSON.stringify({
         }
 
         function scrollTitleLoop(track, fadeAt, duration) {
-            // 空白经过左边缘：左淡出到这里就收起
+            // 空白经过左边缘：左淡出于此刻收起
             if (local.titleFadeTimer) clearTimeout(local.titleFadeTimer);
             local.titleFadeTimer = setTimeout(function () {
                 if (local.destroyed) return;
                 hideLeftFade();
             }, fadeAt);
 
-            // 用 CSS transition 推 transform：静止时零 rAF 开销，滚动本身也走合成层
+            // 通过 CSS transition 驱动 transform：静止阶段没有 rAF 开销，滚动过程也走合成层
             track.style.transition = 'none';
             track.style.transform = 'translateX(0)';
             void track.offsetWidth; // 强制回流，否则下一次 transition 不会生效
             track.style.transition = 'transform ' + duration.toFixed(2) + 's linear';
             track.style.transform = 'translateX(-50%)';
 
-            // 每次从起点开始滚，左淡出都从 0 重新展开
+            // 每次回到起点重新滚动时，左淡出都从零重新展开
             growLeftFade();
 
             local.titleTimer = setTimeout(function () {
                 if (local.destroyed) return;
-                // 到循环点：停一下再复位（左淡出此刻已经收掉了）
+                // 到达循环点：停顿后复位并重新滚动（此时左淡出已收起）
                 local.titleTimer = setTimeout(function () {
                     if (local.destroyed) return;
                     scrollTitleLoop(track, fadeAt, duration);
@@ -416,13 +416,13 @@ const viewConfigStr = JSON.stringify({
                 ui.cover.alt = cfg.i18n.noCover;
             }
 
-            // Reset cover rotation
+            // 重置封面旋转动画
             ui.cover.classList.remove('animate-spin-slow');
             void ui.cover.offsetWidth;
             ui.cover.classList.add('animate-spin-slow');
             ui.cover.style.animationPlayState = 'paused';
 
-            // Reset progress
+            // 重置进度显示
             ui.progressBar.style.width = '0%';
             ui.progressThumb.style.left = '0%';
             ui.progressContainer.setAttribute('aria-valuenow', '0');
@@ -430,7 +430,7 @@ const viewConfigStr = JSON.stringify({
             ui.totalTime.innerText = '0:00';
         }
 
-        // ── Virtual scroll helpers (absolute-position based) ──────
+        // ── 虚拟滚动辅助函数（基于绝对定位） ─────────────────────
         function vsApplyActiveStyle(el, isActive) {
             var overlay = el.querySelector('.item-active-overlay');
             var title = el.querySelector('.item-title');
@@ -442,8 +442,8 @@ const viewConfigStr = JSON.stringify({
                 el.setAttribute('aria-current', 'true');
                 overlay.classList.remove('hidden');
                 overlay.classList.add('flex');
-                // 用 CSS 变量本身，不要在这里 getComputedStyle 取一次颜色存成字符串：
-                // --primary 跟着 --hue（拖色相）和明暗主题变，取出来的值会定格在脚本启动那一刻。
+                // 直接写入 CSS 变量引用，而不是用 getComputedStyle 读取一次颜色并保存为字符串：
+                // --primary 随 --hue（色相拖动）与明暗主题变化，读取结果会固定在脚本启动时刻。
                 title.style.color = 'var(--primary)';
                 if (isPlaying) {
                     eqBars.classList.remove('hidden');
@@ -482,7 +482,7 @@ const viewConfigStr = JSON.stringify({
             itemEl.setAttribute('aria-label', track.name + ' - ' + track.artist);
             itemEl.onclick = function () { mgr.playTrackByIndex(idx); };
 
-            // Absolute positioning for virtual scroll
+            // 虚拟滚动所需的绝对定位参数
             itemEl.style.position = 'absolute';
             itemEl.style.left = '0';
             itemEl.style.right = '0';
@@ -508,14 +508,14 @@ const viewConfigStr = JSON.stringify({
             if (start === vs.renderedStart && end === vs.renderedEnd) return;
 
             if (vs.renderedStart === -1) {
-                // First render: batch via fragment
+                // 首次渲染：通过 fragment 批量插入
                 var frag = document.createDocumentFragment();
                 for (var i = start; i < end; i++) {
                     frag.appendChild(vsCreateItemEl(i));
                 }
                 container.appendChild(frag);
             } else {
-                // Incremental: remove out-of-range, add new items
+                // 增量更新：移除越界条目并插入新条目
                 var oldEls = vs.renderedEls;
                 for (var ri = vs.renderedStart; ri < vs.renderedEnd; ri++) {
                     if (ri < start || ri >= end) {
@@ -539,7 +539,7 @@ const viewConfigStr = JSON.stringify({
                 }
             }
 
-            // Rebuild reference map
+            // 重建「索引 → 元素」映射
             vs.renderedEls = {};
             var children = container.children;
             for (var ci = 0; ci < children.length; ci++) {
@@ -600,10 +600,10 @@ const viewConfigStr = JSON.stringify({
         }
 
         /**
-         * 歌词抽屉的「加载中 / 失败 / 无歌词」占位。
-         * 与 StateMessage 的 inline 档保持同一套 class —— 这个脚本是 is:inline、
-         * import 不到 Svelte 组件，只能手写同样的结构（改样式时两边一起改，
-         * 见 HANDOVER §4.9）。
+         * 歌词抽屉的「加载中 / 失败 / 无歌词」占位内容。
+         * 与 StateMessage 的 inline 变体保持同一套 class：该脚本为 is:inline，
+         * 无法 import Svelte 组件，只能手写相同结构；修改样式时需同步两处，
+         * 见 HANDOVER §4.9。
          */
         function lyricStateMarkup(title) {
             return '<div class="flex w-full flex-col items-center justify-center text-center py-8">' +
@@ -612,9 +612,9 @@ const viewConfigStr = JSON.stringify({
         }
 
         /**
-         * 渲染结构化歌词（解析在页面控制器里做，见 player.svelte.ts）。
-         * 每行 = 原文 + 可选的翻译小字；抽屉不消费 `{c:…}` 的颜色，统一用主题色
-         * （当前行强调色、其余中性灰），自定义色只属于单曲页。
+         * 渲染结构化歌词（解析在页面控制器中完成，见 player.svelte.ts）。
+         * 每行由原文与可选的翻译小字组成；抽屉不消费 `{c:…}` 的颜色，统一使用主题色
+         * （当前行为强调色、其余为中性灰），自定义颜色只在单曲页生效。
          */
         function renderLyricsUI(lyrics, status) {
             local.lyrics = Array.isArray(lyrics) ? lyrics : [];
@@ -642,7 +642,7 @@ const viewConfigStr = JSON.stringify({
 
                 var text = document.createElement('span');
                 text.className = 'lrc-text block';
-                // `line.text` 已经是去掉所有标记（逐字时间、{c:}、{tr:}）的纯文本
+                // `line.text` 已是移除全部标记（逐字时间、{c:}、{tr:}）后的纯文本
                 text.textContent = line.text;
                 row.appendChild(text);
 
@@ -660,16 +660,16 @@ const viewConfigStr = JSON.stringify({
 
         /**
          * 与单曲页 `LyricsView` 的 `LINE_ARRIVE_LEAD_MS` 保持一致：
-         * 逐字行提前这么多进入「当前行」，整句先就位、再开始逐字。
-         * 这个脚本是 is:inline，import 不到 Svelte 组件，改那边记得同步这里。
+         * 逐字行提前该固定量进入「当前行」，使整句先就位、再开始逐字填充。
+         * 该脚本为 is:inline，无法 import Svelte 组件；修改那边时需同步此处。
          */
         var LRC_ARRIVE_LEAD_S = 0.25;
 
         /**
-         * 呈现延迟（秒）：歌词要跟着「听到的声音」走，单曲页把 currentTime 减掉了
-         * 输出延迟（`player.stageTime`），这里读同一组本地值（测量值 + 手动偏移），
-         * 两处歌词才对得上。自动估计值只存在页面状态里，没校准过时这里是 0，
-         * 差值在几十毫秒内。
+         * 呈现延迟（秒）：歌词需跟随「听到的声音」，单曲页从 currentTime 中减去了
+         * 输出延迟（`player.stageTime`），此处读取同一组本地值（测量值加手动偏移），
+         * 两处歌词才保持一致。自动估计值只保存在页面状态中，未校准且未设置手动偏移时
+         * 此处不产生补偿，与页面侧的差异极小。
          */
         function readPresentationLatency() {
             try {
@@ -681,7 +681,7 @@ const viewConfigStr = JSON.stringify({
             }
         }
 
-        /** 这一行是否带逐字时间：与单曲页 `hasWordTiming` 的判定一致 */
+        /** 该行是否带逐字时间：判定规则与单曲页的 hasWordTiming 一致 */
         function hasWordTiming(line) {
             var spans = line.spans || [];
             if (spans.length <= 1) return false;
@@ -692,9 +692,9 @@ const viewConfigStr = JSON.stringify({
         }
 
         /**
-         * 当前时间所在的行下标，与单曲页的 `currentIndex` 同一套规则：
-         * 补上歌词提前量与输出延迟；逐字行提前 `LRC_ARRIVE_LEAD_S` 上位；
-         * 第一句之前也把首句当作当前行（否则前奏整段没有任何高亮）。
+         * 当前时间所在的行下标，与单曲页的 `currentIndex` 遵循同一套规则：
+         * 补上歌词提前量与输出延迟；逐字行提前 `LRC_ARRIVE_LEAD_S` 进入当前行；
+         * 首句开始前同样把首句视为当前行（否则前奏整段没有高亮）。
          */
         function activeIndexAt(time) {
             var lines = local.lyrics;
@@ -718,8 +718,9 @@ const viewConfigStr = JSON.stringify({
         }
 
         // ── 歌词时钟 ─────────────────────────────────────────────
-        // fm:time 来自 <audio> 的 timeupdate（约 4Hz），直接用它的 currentTime
-        // 切行会晚最多 250ms；这里用墙钟在两次事件之间插值，切行时刻与单曲页一致。
+        // fm:time 来自 <audio> 的 timeupdate，其触发频率远低于动画帧率，直接使用其中的
+        // currentTime 切行会产生明显滞后；此处用墙钟在两次事件之间插值，
+        // 使切行时刻与单曲页一致。
         function syncLrcClock(time) {
             local.lrcBase = time;
             local.lrcBaseAt = performance.now();
@@ -755,9 +756,9 @@ const viewConfigStr = JSON.stringify({
         }
 
         // ── 歌词滚动的补间 ───────────────────────────────────────
-        // 和单曲页 src/utils/scroll-tween.ts 是同一套参数与缓动。
-        // 这个脚本必须保持 is:inline（swup 换页时会重跑），没法 import，
-        // 所以这里是等价实现 —— 改那边记得同步这里。
+        // 与单曲页 src/utils/scroll-tween.ts 使用同一套参数与缓动。
+        // 该脚本必须保持 is:inline（swup 换页时会重新执行），无法 import，
+        // 此处因此为等价实现：修改那边时需同步此处。
         var LRC_SCROLL_MIN_MS = 560;
         var LRC_SCROLL_MAX_MS = 1200;
         var LRC_SCROLL_MS_PER_PX = 1;
@@ -769,7 +770,8 @@ const viewConfigStr = JSON.stringify({
 
             var from = container.scrollTop;
             var delta = top - from;
-            if (Math.abs(delta) < 1) return;
+            // 差值不足一像素时直接对齐，只取消不赋值会把位置留在中途
+            if (Math.abs(delta) < 1) { container.scrollTop = top; return; }
 
             var reduced = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
             var duration = reduced
@@ -781,7 +783,7 @@ const viewConfigStr = JSON.stringify({
             var start = performance.now();
             function step(now) {
                 var t = Math.min(1, (now - start) / duration);
-                // easeInOutCubic：起步和收尾都软，中段才快
+                // easeInOutCubic 缓动：起止阶段速度低，中段速度最高
                 var eased = t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
                 container.scrollTop = from + delta * eased;
                 if (t < 1) lrcScrollFrames.set(container, requestAnimationFrame(step));
@@ -804,11 +806,11 @@ const viewConfigStr = JSON.stringify({
                 line.classList.toggle('text-base', active);
                 line.classList.toggle('text-neutral-400', !active);
                 line.classList.toggle('text-sm', !active);
-                // 非当前行按距离淡出（和单曲页一致）；当前行保持不透明
+                // 非当前行按与当前行的距离淡出（与单曲页一致）；当前行保持不透明
                 line.style.opacity = active ? '1' : String(Math.max(0.25, 1 - distance * 0.15));
             });
 
-            // Auto-scroll unless user is scrolling
+            // 用户未主动滚动时自动居中当前行
             if (index !== -1 && !local.isUserScrolling) {
                 var line = ui.lrcContainer.querySelector('.lrc-line[data-index="' + index + '"]');
                 if (line) {
@@ -821,12 +823,12 @@ const viewConfigStr = JSON.stringify({
             }
         }
 
-        // ── Full sync from manager state (for late-mount) ────────
+        // ── 从管理器状态整体同步（用于延迟挂载） ─────────────────
         function syncAll() {
             var s = mgr.getState();
             if (!s.initialized) return;
 
-            // Loading off
+            // 关闭加载态
             setLoading(false);
 
             if (s.playlist.length === 0) {
@@ -840,7 +842,7 @@ const viewConfigStr = JSON.stringify({
             updateModeUI(s.playMode);
             updateSkipUI(s.playlist.length);
 
-            // Progress
+            // 进度
             if (s.duration > 0) {
                 ui.progressBar.style.width = s.progress + '%';
                 ui.progressThumb.style.left = s.progress + '%';
@@ -849,21 +851,21 @@ const viewConfigStr = JSON.stringify({
                 ui.totalTime.innerText = s.durationStr;
             }
 
-            // Lyrics
+            // 歌词
             renderLyricsUI(s.lyrics, s.lyrics.length > 0 ? 'loaded' : (s.lrcStatus || 'none'));
             syncLrcClock(s.currentTime);
             if (s.isPlaying) startLrcClock();
             else updateLrcHighlight(activeIndexAt(lrcNow()));
 
-            // Cover image: if already set, show it
+            // 封面已加载完成时直接显示
             if (s.track && s.track.pic && ui.cover.src && ui.cover.complete && ui.cover.naturalWidth > 0) {
                 ui.cover.classList.remove('opacity-0');
             }
-            // Update cover animation state to match play state
+            // 封面动画状态与播放状态保持一致
             ui.cover.style.animationPlayState = s.isPlaying ? 'running' : 'paused';
         }
 
-        // ── Event listeners (fm:* from manager) ──────────────────
+        // ── 事件监听（管理器派发的 fm:* 事件） ───────────────────
         var handlers = {};
 
         function on(name, fn) {
@@ -887,7 +889,7 @@ const viewConfigStr = JSON.stringify({
             var d = e.detail;
             updateTrackUI(d.track);
             updatePlaylistActiveUI(d.index);
-            // 换歌后时钟从新曲目的位置起算，别让上一首的时间继续算行号
+            // 换歌后以新曲目的位置重置时钟，避免沿用上一首的时间计算行号
             syncLrcClock(mgr.getState().currentTime);
             updateLrcHighlight(activeIndexAt(lrcNow()));
         });
@@ -900,7 +902,7 @@ const viewConfigStr = JSON.stringify({
 
         on('fm:time', function (e) {
             var d = e.detail;
-            // 拖动中不要覆盖预览：进度条由 previewSeek 管，这里只更新时间文字
+            // 拖动期间不覆盖预览位置：进度填充由 previewSeek 负责，此处只更新时间文字
             if (!local.isSeeking) {
                 ui.progressBar.style.width = d.progress + '%';
                 ui.progressThumb.style.left = d.progress + '%';
@@ -908,7 +910,7 @@ const viewConfigStr = JSON.stringify({
             }
             ui.currentTime.innerText = d.currentTimeStr;
             ui.totalTime.innerText = d.durationStr;
-            // 以事件时间为新基准，再插值到下一帧；时钟没跑（刚开播）就顺手启动
+            // 以事件时间作为新基准并向下一帧插值；时钟尚未运行（刚开播）时一并启动
             syncLrcClock(d.currentTime);
             if (!local.lrcPlaying && mgr.getState().isPlaying) startLrcClock();
             else updateLrcHighlight(activeIndexAt(lrcNow()));
@@ -920,7 +922,7 @@ const viewConfigStr = JSON.stringify({
 
         on('fm:lyrics', function (e) {
             renderLyricsUI(e.detail.lyrics, e.detail.status);
-            // 渲染完立刻对一次位置，不用等下一次 timeupdate
+            // 渲染完成后立即对齐一次位置，无需等待下一次 timeupdate
             syncLrcClock(mgr.getState().currentTime);
             updateLrcHighlight(activeIndexAt(lrcNow()));
         });
@@ -929,7 +931,7 @@ const viewConfigStr = JSON.stringify({
             setTitleText(e.detail.message || cfg.i18n.error);
         });
 
-        // 窗口宽度变了，标题可用宽度也跟着变：重新量一次（防抖，免得拖拽时反复重启）
+        // 窗口宽度变化会改变标题可用宽度：重新测量并做防抖，避免拖拽过程中反复重启轮播
         on('resize', function () {
             if (local.resizeTimer) clearTimeout(local.resizeTimer);
             local.resizeTimer = setTimeout(function () {
@@ -939,7 +941,7 @@ const viewConfigStr = JSON.stringify({
             }, 200);
         });
 
-        // 字体换入后文字宽度会变：重排一次。多数时候这发生在初始停顿内，看不出来
+        // 字体换入后文字宽度会变化：重新排版一次；该过程多数发生在初始停顿内，不可见
         if (document.fonts && document.fonts.ready) {
             document.fonts.ready.then(function () {
                 if (local.destroyed || !local.titleText) return;
@@ -947,15 +949,15 @@ const viewConfigStr = JSON.stringify({
             });
         }
 
-        // ── Button click delegates ───────────────────────────────
+        // ── 按钮点击委托 ─────────────────────────────────────────
         ui.btnPlay.addEventListener('click', function () { mgr.togglePlay(); });
         ui.btnNext.addEventListener('click', function () { mgr.playNext(); });
         ui.btnPrev.addEventListener('click', function () { mgr.playPrev(); });
         ui.btnRepeat.addEventListener('click', function () { mgr.cyclePlayMode(); });
 
-        // 进度条：点一下定位，按住还能拖（和单曲页的播放条一致）。
-        // 拖动期间只改视觉、松手才真的 seek：否则每移动一像素就是一个 Range 请求，
-        // 而且 fm:time 会把预览位置又拽回去。
+        // 进度条：点击即定位，按住后可连续拖动（与单曲页的播放条一致）。
+        // 拖动期间只更新视觉、指针抬起后才真正 seek：否则每次指针移动都会触发一次
+        // Range 请求，且 fm:time 会把预览位置覆盖回去。
         function seekPercentFromEvent(e) {
             var rect = ui.progressContainer.getBoundingClientRect();
             var x = e.clientX - rect.left;
@@ -973,20 +975,20 @@ const viewConfigStr = JSON.stringify({
             if (!local.isSeeking) return;
             local.isSeeking = false;
             try { ui.progressContainer.releasePointerCapture(e.pointerId); } catch (err) {}
-            // 恢复过渡：正常播放时 fm:time 每 ~250ms 跳一次，靠它抹平
+            // 恢复过渡：正常播放时进度只随 fm:time 的间隔跳变，由过渡抹平
             ui.progressBar.style.transition = '';
             mgr.seek(seekPercentFromEvent(e));
-            // 松手后立刻按新位置对齐歌词，不等下一次 timeupdate
+            // 指针抬起后立即按新位置对齐歌词，不等待下一次 timeupdate
             syncLrcClock(mgr.getState().currentTime);
             updateLrcHighlight(activeIndexAt(lrcNow()));
         }
 
         ui.progressContainer.addEventListener('pointerdown', function (e) {
             local.isSeeking = true;
-            // 拖动期间关掉 width 过渡：过渡会让填充永远慢拇指一拍（每帧重新开始计时），
-            // 看起来就是「拖到哪儿了，填充过一会儿才跟上」
+            // 拖动期间关闭 width 过渡：过渡会让填充持续滞后于指针（每帧重新计时），
+            // 视觉上表现为填充位置落后于指针位置
             ui.progressBar.style.transition = 'none';
-            // 指针移出元素后仍然要收到 move/up（触屏尤其需要），所以用指针捕获
+            // 指针移出元素后仍需收到 move/up 事件（触屏操作尤其依赖），因此使用指针捕获
             try { ui.progressContainer.setPointerCapture(e.pointerId); } catch (err) {}
             previewSeek(seekPercentFromEvent(e));
             e.preventDefault();
@@ -999,11 +1001,11 @@ const viewConfigStr = JSON.stringify({
 
         ui.progressContainer.addEventListener('pointerup', endSeek);
         ui.progressContainer.addEventListener('pointercancel', endSeek);
-        // 兜底：指针捕获万一没生效（移出元素后松手），也必须在 window 上收尾，
-        // 否则 isSeeking 会一直为 true、fm:time 再也不更新进度条
+        // 兜底：指针捕获未生效时（移出元素后再抬起指针），仍需在 window 上结束拖动，
+        // 否则 isSeeking 会一直为 true，fm:time 不再更新进度条
         window.addEventListener('pointerup', endSeek);
 
-        // ── Drawer logic (local state) ───────────────────────────
+        // ── 抽屉逻辑（局部状态） ─────────────────────────────────
         ui.btnLrc.addEventListener('click', function () {
             var isOpen = ui.lrcDrawer.style.gridTemplateRows === '1fr';
             if (isOpen) {
@@ -1015,7 +1017,7 @@ const viewConfigStr = JSON.stringify({
                 ui.iconLrcOn.classList.add('hidden');
                 ui.iconLrcOff.classList.remove('hidden');
             } else {
-                // Close playlist if open
+                // 若播放列表已展开则先收起
                 ui.playlistDrawer.style.gridTemplateRows = '0fr';
                 ui.playlistDrawer.classList.remove('opacity-100');
                 ui.playlistDrawer.classList.add('opacity-0');
@@ -1042,7 +1044,7 @@ const viewConfigStr = JSON.stringify({
                 ui.btnDrawer.classList.remove('text-(--primary)');
                 local.vs.drawerOpen = false;
             } else {
-                // Close lyrics if open
+                // 若歌词抽屉已展开则先收起
                 ui.lrcDrawer.style.gridTemplateRows = '0fr';
                 ui.lrcDrawer.classList.remove('opacity-100');
                 ui.lrcDrawer.classList.add('opacity-0');
@@ -1058,7 +1060,7 @@ const viewConfigStr = JSON.stringify({
                 ui.btnDrawer.classList.add('text-(--primary)');
                 local.vs.drawerOpen = true;
 
-                // Render playlist after drawer transition settles
+                // 抽屉过渡结束后渲染播放列表
                 if (local.vs.playlist.length > 0) {
                     requestAnimationFrame(function () {
                         vsSetContainerHeight();
@@ -1068,17 +1070,17 @@ const viewConfigStr = JSON.stringify({
             }
         });
 
-        // ── Playlist virtual scroll listener ──────────────────────
+        // ── 播放列表虚拟滚动监听 ─────────────────────────────────
         ui.playlistContainer.addEventListener('scroll', function () {
             vsRequestUpdate();
         });
 
-        // ── Lyrics user scroll detection ─────────────────────────
+        // ── 歌词区域用户滚动检测 ─────────────────────────────────
         function resetScrollTimeout() {
             clearTimeout(local.scrollTimeout);
             local.scrollTimeout = setTimeout(function () {
                 local.isUserScrolling = false;
-                // Snap back to current lyric
+                // 把当前歌词行滚动回容器中部
                 var index = activeIndexAt(lrcNow());
                 if (index >= 0) {
                     var line = ui.lrcContainer.querySelector('.lrc-line[data-index="' + index + '"]');
@@ -1102,7 +1104,7 @@ const viewConfigStr = JSON.stringify({
             resetScrollTimeout();
         });
 
-        // ── Cover image events ───────────────────────────────────
+        // ── 封面图片事件 ─────────────────────────────────────────
         ui.cover.addEventListener('load', function () {
             ui.cover.classList.remove('opacity-0');
         });
@@ -1110,13 +1112,13 @@ const viewConfigStr = JSON.stringify({
             ui.cover.classList.add('opacity-0');
         });
 
-        // ── Cleanup on DOM removal ───────────────────────────────
+        // ── DOM 移除时清理 ───────────────────────────────────────
         var observer = new MutationObserver(function (mutations) {
             for (var i = 0; i < mutations.length; i++) {
                 var removed = mutations[i].removedNodes;
                 for (var j = 0; j < removed.length; j++) {
                     if (removed[j] === widget || (removed[j].contains && removed[j].contains(widget))) {
-                        // Widget removed from DOM – clean up event listeners
+                        // widget 已从 DOM 移除：解绑事件监听并清理各类计时器
                         Object.keys(handlers).forEach(function (name) {
                             window.removeEventListener(name, handlers[name]);
                         });
@@ -1139,21 +1141,21 @@ const viewConfigStr = JSON.stringify({
             observer.observe(widget.parentNode, { childList: true });
         }
 
-        // ── Init: either sync existing state or trigger init ─────
+        // ── 初始化：同步既有状态或触发初始化 ─────────────────────
         var currentState = mgr.getState();
         if (currentState.initialized) {
-            // Manager already initialized (late mount) – sync all UI
+            // 管理器已初始化（延迟挂载）：整体同步一次 UI
             syncAll();
         } else {
-            // First widget to mount – show loading and trigger init
+            // 首个挂载的 widget：显示加载态并触发初始化
             setLoading(true);
             scheduleInit();
         }
     }
 
-    // 每个 widget 只初始化一次。导航栏那份 widget 在 swup 容器之外、DOM 不会被
-    // 替换，而本脚本每次导航都会被重跑；侧栏 widget 会被整体替换，新 DOM 上没有
-    // 这个标记，因此仍会正常重新初始化（旧实例由内部的 MutationObserver 清理）。
+    // 每个 widget 只初始化一次。导航栏中的 widget 位于 swup 容器之外，其 DOM 不会被
+    // 替换，而本脚本每次导航都会重新执行；侧栏 widget 会被整体替换，新 DOM 上不带
+    // 该标记，因此仍会正常重新初始化（旧实例由内部的 MutationObserver 清理）。
     function initAll() {
         var widgets = document.querySelectorAll('.music-player-widget');
         for (var i = 0; i < widgets.length; i++) {
@@ -1169,9 +1171,9 @@ const viewConfigStr = JSON.stringify({
 </script>
 
 <style>
-    /* Now-playing equalizer bars —— 样式必须跟 <template> 待在同一个组件里：
-       Astro 的作用域 class 是编译期打在模板元素上的，克隆出来的条目带的是本组件的
-       hash，规则写在 MusicPlayer.astro 里会匹配不上。 */
+    /* 正在播放条目的均衡器条：该样式必须与 <template> 位于同一组件内：
+       Astro 的作用域 class 在编译期写入模板元素，克隆出的条目携带的是本组件的
+       hash，规则写在 MusicPlayer.astro 中无法匹配。 */
     .eq-bars .eq-bar {
         animation: eq-bounce 1.2s ease-in-out infinite;
     }

@@ -4,14 +4,14 @@ import { navigateToPage } from "@/utils/navigation-utils";
 import { player } from "./player.svelte";
 
 /**
- * 单曲页的 URL ↔ 当前曲目双向同步（无 UI）
+ * 单曲页 URL ↔ 当前曲目的双向同步（无 UI）
  *
- * - URL 变成 `/music/<slug>/`（首次进入、后退/前进、点链接）→ 把本地队列切到那一首，
- *   并沿用当前播放状态：在放歌就继续放，暂停或没播就只加载。
- * - 播放器切到别的本地曲目（导航栏列表、上下首、自动连播）→ 单曲页跟着导航过去；
- *   手动切歌 push、自动连播 replace，免得历史里堆一长串歌。
+ * - URL 变为 `/music/<slug>/`（首次进入、后退/前进、点击链接）→ 将本地队列切换到该曲目，
+ *   并沿用当前播放状态：正在播放则继续播放，暂停或未播放则仅加载。
+ * - 播放器切换到其他本地曲目（导航栏列表、上一首/下一首、自动连播）→ 单曲页随之导航；
+ *   手动切歌使用 push，自动连播使用 replace，避免历史记录堆积整张歌单。
  *
- * 索引页与其它页面不跟随（在索引里选歌不该被带走）；云端曲目没有单曲页，忽略。
+ * 索引页与其他页面不跟随（在索引页选歌不应触发导航）；云端曲目没有单曲页，直接忽略。
  */
 const SONG_PATH = /^\/music\/([^/]+)\/?$/;
 
@@ -32,11 +32,11 @@ function syncFromUrl(): void {
 	const index = list.findIndex((track) => track.slug === slug);
 	if (index < 0) return;
 
-	// 已经是这一首（刚由播放驱动导航过来）就什么都不做，避免来回跳
+	// 当前已是该曲目（刚由播放事件驱动导航到达）时不做处理，避免来回跳转
 	if (player.track?.slug === slug) return;
 
-	// 沿用播放状态：在放就继续放，暂停就只加载。
-	// 不要在这里"只展示不接管"——那样页面播放条和导航栏会各显示一份进度。
+	// 沿用播放状态：正在播放则继续播放，暂停则仅加载。
+	// 此处不应只展示而不接管播放状态——否则页面播放条与导航栏会各自显示一份进度。
 	player.playLocalList(list, index, player.playing);
 }
 
@@ -54,7 +54,7 @@ function syncToUrl(detail: TrackEvent): void {
 	const track = detail.track;
 	if (!track?.slug || track.slug === slug) return;
 
-	// 只有“开始播放某首”才算切歌：管理器初始化/换队列时的只加载不播放要跳过
+	// 仅「开始播放某曲目」视为切歌：管理器初始化或更换队列时只加载不播放的情况应跳过
 	if (detail.autoPlay !== true) return;
 
 	const url = `/music/${track.slug}/`;
@@ -66,7 +66,7 @@ function syncToUrl(detail: TrackEvent): void {
 		pendingUrl = "";
 	}, 1000);
 
-	// 单曲页之间切歌：布局不变，保留滚动位置，别把人从歌词/介绍处甩回页面顶部
+	// 单曲页之间切歌：布局不变，保留滚动位置，避免把读者从歌词或介绍处带回页面顶部
 	navigateToPage(url, {
 		replace: detail.auto === true,
 		keepScroll: true,

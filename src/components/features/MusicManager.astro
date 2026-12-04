@@ -7,22 +7,22 @@ import type { MusicTrack } from "@/types/music";
 interface Props {
 	/**
 	 * 默认播放队列（本地曲目，由 Layout 从 music collection 构建）。
-	 * 有它就不再默认拉网易云歌单；歌单只在按下云端曲目时才换上。
+	 * 提供该队列时不会默认拉取网易云歌单；仅当在索引页选中云端曲目时才改用歌单。
 	 */
 	localPlaylist?: MusicTrack[];
 }
 
 /**
- * 曲目来源只有一处：content collection（Layout 构建好传进来）。
- * 没有这里的老配置回退——以前 `musicPlayerConfig.local.playlist` 里那份占位数据
- * 会在 collection 为空时被当成真曲子去播，是个静默的坑。
+ * 曲目来源只有一处：content collection（由 Layout 构建后传入）。
+ * 不存在回退到旧配置的路径：早期 `musicPlayerConfig.local.playlist` 中的占位数据
+ * 会在 collection 为空时被当作真实曲目播放，且不会产生任何可见提示。
  */
 const { localPlaylist = [] } = Astro.props;
 const config = musicPlayerConfig;
 
 /**
- * 引擎脚本（is:inline）内部用 name / artist / url / pic 这套旧字段名，那是它的私有
- * 协议；边界上只在这里转换一次，外面的世界一律是 `MusicTrack`。
+ * 引擎脚本（is:inline）内部使用 name / artist / url / pic 这组旧字段名，属于其私有
+ * 协议；字段转换只在此边界发生一次，组件侧的其余代码一律使用 `MusicTrack`。
  */
 const enginePlaylist = localPlaylist.map((track) => ({
 	name: track.title,
@@ -71,12 +71,12 @@ const managerConfigStr = JSON.stringify({
 
 <script is:inline data-swup-ignore-script define:vars={{ managerConfigStr }}>
 (function () {
-    // Singleton guard – only create once
+    // 单例守卫：整个页面只创建一次
     if (window.__musicManager) return;
 
     var config = JSON.parse(managerConfigStr);
 
-    // ── Helpers ──────────────────────────────────────────────
+    // ── 工具函数 ──────────────────────────────────────────────
     function formatTime(seconds) {
         if (!seconds || isNaN(seconds)) return '0:00';
         var min = Math.floor(seconds / 60);
@@ -84,50 +84,51 @@ const managerConfigStr = JSON.stringify({
         return min + ':' + (sec < 10 ? '0' : '') + sec;
     }
 
-    // ── Audio element (persistent, attached to body) ────────
+    // ── 音频元素（常驻，挂载到 body） ────────
     var audio = createAudioElement();
 
-    function createAudioElement() {
+    function createAudioElement(withCrossOrigin) {
         var el = document.createElement('audio');
-        el.crossOrigin = 'anonymous';
+        // 仅对本地曲目开启（R2 已对本站来源放行 CORS）：开启后才能接入频谱
+        if (withCrossOrigin !== false) el.crossOrigin = 'anonymous';
         el.style.display = 'none';
-        el.preload = 'none'; // 阻止浏览器预加载和自动恢复播放
+        el.preload = 'none'; // 阻止浏览器预加载与自动恢复播放
         document.body.appendChild(el);
-        el.pause(); // 确保不自动播放
+        el.pause(); // 确保元素不会自动开始播放
         bindAudio(el);
         return el;
     }
 
     /**
-     * 换一个全新的音频元素。
+     * 换一个全新的音频元素，`withCrossOrigin` 决定新元素是否带 `crossorigin`。
      *
-     * createMediaElementSource 一旦把元素接进图谱就撤不回来，而网易云的地址没有 CORS，
-     * 走图谱会被静音（不是报错）。所以从本地曲目切到歌单时必须换元素，让歌单回到普通
-     * 播放路径；页面侧收到 `fm:element` 后重新接时钟。
+     * `createMediaElementSource` 把元素接入音频图谱后无法撤销，而网易云的地址没有 CORS，
+     * 经图谱输出会静音而非报错。因此需要回到普通播放路径、或需要重新设定 `crossorigin`
+     * 时必须替换元素；页面侧收到 `fm:element` 后重新接入时钟。
      */
-    function replaceAudio() {
+    function replaceAudio(withCrossOrigin) {
         var previous = audio;
         previous.pause();
         previous.removeAttribute('src');
         previous.load();
         previous.remove();
 
-        audio = createAudioElement();
+        audio = createAudioElement(withCrossOrigin);
         audio.volume = state.volume;
         emit('fm:element', { element: audio });
     }
 
-    // ── State ────────────────────────────────────────────────
-    var loadVersion = 0; // incremented on each loadTrack to discard stale play() results
+    // ── 状态 ────────────────────────────────────────────────
+    var loadVersion = 0; // 每次 loadTrack 自增，用于丢弃过期的 play() 结果
     var state = {
         playlist: [],
         currentIndex: 0,
         isPlaying: false,
-        playMode: 0, // 0: list, 1: one, 2: random
-        // 音量全站固定（配置里的 volume）：站点不再提供音量 / 静音的入口
+        playMode: 0, // 播放模式取值域 0~2：依次为列表循环、单曲循环、随机播放
+        // 音量由配置项 volume 全站固定：站点不再提供音量与静音的入口
         volume: config.volume || 0.7,
         lyrics: [],
-        /** 当前曲目的原始 LRC 文本（控制器靠它解析，也用于首帧竞态补解析） */
+        /** 当前曲目的原始 LRC 文本（由控制器解析，也用于首帧竞态时的补解析） */
         lrcRaw: '',
         lrcStatus: 'none',
         initialized: false,
@@ -135,17 +136,17 @@ const managerConfigStr = JSON.stringify({
         error: null
     };
 
-    // Map config playMode string to number
+    // 将配置中的 playMode 字符串映射为数字序号
     if (config.playMode === 'random') state.playMode = 2;
     else if (config.playMode === 'one') state.playMode = 1;
     else state.playMode = 0;
 
     // ── Media Session（系统媒体卡 / 锁屏）────────────────────
-    // 统一走 W3C Media Session API：Windows 11 音量弹窗的媒体卡、Edge 工具栏的媒体
-    // 控制中心、Android 媒体通知、iOS 锁屏都读它。浏览器把会话注册成系统 SMTC 之后，
-    // 标题 / 歌手 / 封面 / 播放状态 / 上下一首 / 进度拖动都由这一份数据驱动。
-    // 控制回调全部转给下面那几个函数，和导航栏 widget 的按钮是同一个入口，
-    // 所以时钟、延迟补偿、歌词推进都不受影响。
+    // 统一经由 W3C Media Session API：Windows 音量弹窗的媒体卡、Edge 工具栏的媒体
+    // 控制中心、Android 媒体通知、iOS 锁屏均读取此数据。浏览器将会话注册为系统 SMTC 后，
+    // 标题 / 歌手 / 封面 / 播放状态 / 上下一首 / 进度拖动由同一份数据驱动。
+    // 控制回调全部转交下列引擎函数，与导航栏 widget 的按钮使用同一入口，
+    // 因此时钟、延迟补偿与歌词推进均不受影响。
     var mediaConfig = config.mediaSession || {};
     var mediaSession = null;
     try {
@@ -157,7 +158,7 @@ const managerConfigStr = JSON.stringify({
     }
     var hasMediaMetadata = typeof MediaMetadata === 'function';
     var fallbackArtwork = mediaArtworkUrl(mediaConfig.fallbackArtwork || '');
-    /** 封面探测序号：换歌后旧图加载失败不能把新歌的封面换掉 */
+    /** 封面探测序号：切歌后旧封面的加载失败结果不得覆盖新曲目的封面 */
     var artworkProbeSeq = 0;
 
     function mediaArtworkUrl(url) {
@@ -168,7 +169,7 @@ const managerConfigStr = JSON.stringify({
         } catch (e) {
             return '';
         }
-        // 网易云的部分封面是 http，https 页面里会被当成混合内容拦掉
+        // 网易云的部分封面使用 http，在 https 页面中会被当作混合内容拦截
         return absolute.replace(/^http:/, 'https:');
     }
 
@@ -190,8 +191,8 @@ const managerConfigStr = JSON.stringify({
     /**
      * 写入当前曲目的元数据。
      *
-     * 有封面就只用封面（两张 512 的图并列时系统可能挑错，所以失败时再整体换回退图）；
-     * 没有封面 / 封面加载失败才用默认图。
+     * 有封面时只提交该封面（同时提交多张尺寸相近的图时系统可能选错，因此失败时整体换成回退图）；
+     * 仅在无封面或封面加载失败时使用默认图。
      */
     function applyMediaMetadata(track) {
         if (!mediaSession || !hasMediaMetadata || !track) return;
@@ -213,11 +214,11 @@ const managerConfigStr = JSON.stringify({
                 artwork: artwork
             });
         } catch (e) {
-            // 老浏览器 / 字段不合法：媒体卡能力是加分项，失败不影响播放
+            // 旧浏览器或字段不合法时忽略：媒体卡属于增强能力，写入失败不影响播放
         }
     }
 
-    /** 封面加载失败（防盗链、混合内容、404）时退回默认图 */
+    /** 封面加载失败（防盗链、混合内容或请求失败）时退回默认图 */
     function probeMediaArtwork(track, cover) {
         if (!fallbackArtwork) return;
         var seq = ++artworkProbeSeq;
@@ -233,7 +234,7 @@ const managerConfigStr = JSON.stringify({
                     artwork: [mediaArtworkEntry(fallbackArtwork)]
                 });
             } catch (e) {
-                // 忽略：保持原来的封面就行
+                // 忽略该异常，保留当前封面
             }
         };
         image.src = cover;
@@ -244,7 +245,7 @@ const managerConfigStr = JSON.stringify({
         mediaSession.playbackState = isPlaying ? 'playing' : 'paused';
     }
 
-    /** 进度位置：系统媒体卡的进度条 / 拖动手柄读这个 */
+    /** 进度位置：系统媒体卡的进度条与拖动手柄读取该状态 */
     function updateMediaPosition() {
         if (!mediaSession || typeof mediaSession.setPositionState !== 'function') return;
         var dur = isFinite(audio.duration) ? audio.duration : 0;
@@ -257,24 +258,24 @@ const managerConfigStr = JSON.stringify({
                 position: position
             });
         } catch (e) {
-            // 某些浏览器对参数更严格，失败就算了
+            // 部分浏览器的参数校验更严格，设置失败时忽略
         }
     }
 
-    /** 队列结束 / 主动停止：把媒体卡清掉，免得一直停在最后一首 */
+    /** 队列结束或主动停止时清空媒体卡，避免系统侧一直停留在最后一首 */
     function clearMediaSession() {
         if (!mediaSession) return;
         try {
             mediaSession.metadata = null;
             mediaSession.playbackState = 'none';
         } catch (e) {
-            // 某些浏览器对 metadata 的赋值更严格，忽略
+            // 部分浏览器对 metadata 赋值有更严格的校验，忽略该异常
         }
         if (typeof mediaSession.setPositionState === 'function') {
             try {
                 mediaSession.setPositionState();
             } catch (e) {
-                // 已清空，忽略
+                // 已清空，忽略该异常
             }
         }
     }
@@ -293,7 +294,7 @@ const managerConfigStr = JSON.stringify({
                 playPrev();
             },
             nexttrack: function () {
-                // 手动切歌：和 widget 的「下一首」完全一致（单曲页会跟过去）
+                // 手动切歌：与 widget 的「下一首」行为一致（单曲页会随之跳转）
                 playNext(false);
             },
             stop: function () {
@@ -317,23 +318,23 @@ const managerConfigStr = JSON.stringify({
             try {
                 mediaSession.setActionHandler(action, handlers[action]);
             } catch (e) {
-                // 不支持的 action 会抛，忽略即可
+                // 不支持的 action 会抛异常，直接忽略
             }
         });
     }
 
     setupMediaHandlers();
 
-    // ── Event helpers ────────────────────────────────────────
+    // ── 事件辅助函数 ────────────────────────────────────────
     function emit(name, detail) {
         window.dispatchEvent(new CustomEvent(name, { detail: detail || {} }));
     }
 
-    // ── Meting fetch ─────────────────────────────────────────
+    // ── Meting 拉取 ─────────────────────────────────────────
     var metingCache = null;
-    /** 歌单落盘缓存：接口在国内不稳，刷新页面后不必再等一次 */
+    /** 歌单持久化缓存：上游接口不稳定，刷新页面后无需再次等待 */
     var METING_CACHE_KEY = 'music-meting-cache-v1';
-    /** 缓存有效期：CDN 直链会过期，太久反而播不了，所以只保半小时 */
+    /** 缓存有效期：CDN 直链会过期，保存过久将无法播放，因此只保留较短时间 */
     var METING_CACHE_TTL = 30 * 60 * 1000;
 
     function readMetingCache(maxAge) {
@@ -356,10 +357,10 @@ const managerConfigStr = JSON.stringify({
     function writeMetingCache(tracks) {
         try {
             var raw = JSON.stringify({ at: Date.now(), tracks: tracks });
-            // 太大就不落盘（歌单里可能带歌词），免得撑爆 localStorage
+            // 体积过大时不写入（歌单可能内嵌歌词），避免超出 localStorage 配额
             if (raw.length < 1500000) localStorage.setItem(METING_CACHE_KEY, raw);
         } catch (e) {
-            // 隐私模式写不进去就算了
+            // 隐私模式下写入失败时忽略
         }
     }
 
@@ -411,7 +412,7 @@ const managerConfigStr = JSON.stringify({
             }
         }
 
-        // 拉不到就退回旧缓存（过期也先用着，总比空列表好）
+        // 全部接口失败时退回旧缓存：即使已过期也优先于空列表
         var stale = readMetingCache(0);
         if (stale) {
             metingCache = stale;
@@ -421,11 +422,11 @@ const managerConfigStr = JSON.stringify({
         throw lastError || new Error('All Meting APIs failed');
     }
 
-    // ── Lyrics ───────────────────────────────────────────────
+    // ── 歌词 ───────────────────────────────────────────────
     /**
-     * 只负责拿到「原始 LRC 文本」，解析交给页面控制器（那边能 import lrc.ts）。
-     * 引擎里再写一份解析器就是第三份实现了，所以这里连解析都不做。
-     * 解析结果由控制器回调 setLyrics() 写回 state.lyrics，两套 UI 都读它。
+     * 仅负责获取原始 LRC 文本，解析交由页面控制器完成（该侧可 import lrc.ts）。
+     * 在引擎内再实现一份解析器会成为第三份实现，因此此处不进行任何解析。
+     * 解析结果由控制器通过 setLyrics() 写回 state.lyrics，两套 UI 均读取该状态。
      */
     function loadLyrics(track) {
         state.lyrics = [];
@@ -444,8 +445,8 @@ const managerConfigStr = JSON.stringify({
         if (isLrcUrl) {
             state.lrcStatus = 'loading';
             emit('fm:lyrics', { lyrics: [], status: 'loading' });
-            // 记住发起时的曲目序号：网络慢时旧的歌词请求可能在新曲目加载之后才返回，
-            // 不加这道校验会把上一首的歌词写到当前曲目上
+            // 记录发起请求时的曲目序号：网络较慢时旧的歌词请求可能在新曲目加载后才返回，
+            // 缺少该校验会把上一首的歌词写入当前曲目
             var ver = loadVersion;
             fetch(track.lrc)
                 .then(function (r) { return r.text(); })
@@ -469,7 +470,7 @@ const managerConfigStr = JSON.stringify({
         emit('fm:lyrics-raw', { raw: track.lrc });
     }
 
-    /** 页面控制器解析完回写（只由控制器调用） */
+    /** 页面控制器解析完成后回写（仅由控制器调用） */
     function setLyrics(lines) {
         state.lyrics = Array.isArray(lines) ? lines : [];
         emit('fm:lyrics', {
@@ -490,13 +491,13 @@ const managerConfigStr = JSON.stringify({
 
         if (autoPlay) {
             audio.play().then(function () {
-                if (ver !== loadVersion) return; // stale, discard
+                if (ver !== loadVersion) return; // 结果已过期，丢弃
                 state.isPlaying = true;
                 state.error = null;
                 emit('fm:play-state', { isPlaying: true });
             }).catch(function (e) {
-                if (ver !== loadVersion) return; // stale, discard
-                if (e.name === 'AbortError') return; // interrupted by new load
+                if (ver !== loadVersion) return; // 结果已过期，丢弃
+                if (e.name === 'AbortError') return; // 被新的加载打断
                 console.warn('Autoplay blocked:', e);
             });
         } else {
@@ -505,7 +506,7 @@ const managerConfigStr = JSON.stringify({
         }
     }
 
-    // ── Track loading ────────────────────────────────────────
+    // ── 曲目加载 ────────────────────────────────────────
     function loadTrack(index, autoPlay, auto) {
         if (index < 0 || index >= state.playlist.length) return;
         state.currentIndex = index;
@@ -539,13 +540,13 @@ const managerConfigStr = JSON.stringify({
 
         emit('fm:track', { index: index, track: track, autoPlay: !!autoPlay, auto: !!auto });
 
-        // 系统媒体卡：歌名 / 歌手 / 封面跟着换；播放状态由元素事件同步
+        // 系统媒体卡：歌名、歌手与封面随曲目更新；播放状态由元素事件同步
         applyMediaMetadata(track);
 
         tryPlayCurrentTrackUrl(autoPlay, ver);
     }
 
-    // ── Playback controls ────────────────────────────────────
+    // ── 播放控制 ────────────────────────────────────
     function togglePlay() {
         if (audio.paused) {
             audio.play().then(function () {
@@ -564,8 +565,8 @@ const managerConfigStr = JSON.stringify({
 
     function playNext(auto) {
         if (state.playMode === 1 && auto) {
-            // 单曲循环：就地从头再来。刻意不发事件——既没换曲也没停，页面侧的
-            // 播放状态本来就是对，广播反而多余（页面侧只认 fm:play-state）。
+            // 单曲循环：直接回到起点重新播放。此处刻意不广播事件——曲目未更换且未暂停，
+            // 页面侧的播放状态并未变化，广播没有意义（页面侧只依据 fm:play-state）。
             audio.currentTime = 0;
             audio.play();
             return;
@@ -604,8 +605,8 @@ const managerConfigStr = JSON.stringify({
     }
 
     function seekToTime(time) {
-        // 元数据还没到时 duration 是 NaN；直接设 currentTime 会变成“待生效的跳转”，
-        // 播放时浏览器会先加载再跳过去，所以这里不要因为 duration 未知就直接返回
+        // 元数据尚未就绪时 duration 为 NaN；此时直接设置 currentTime 会形成“待生效的跳转”，
+        // 播放时浏览器先加载再跳转，因此不能因 duration 未知就提前返回
         var dur = isFinite(audio.duration) ? audio.duration : 0;
         var target = Math.max(0, dur > 0 ? Math.min(time, dur) : time);
         try {
@@ -617,8 +618,8 @@ const managerConfigStr = JSON.stringify({
 
     function playTrackByIndex(index) {
         if (index === state.currentIndex) {
-            // 暂停 / 继续只归播放键：点当前这一条只负责「继续」。
-            // 以前是「在放就 pause、否则 loadTrack」，所以暂停后再点会从头重播。
+            // 暂停与继续仅由播放键负责：点击当前条目只执行继续。
+            // 早期实现为“正在播放则暂停，否则 loadTrack”，导致暂停后再次点击会从头重播。
             if (audio.paused) togglePlay();
             return;
         }
@@ -626,10 +627,10 @@ const managerConfigStr = JSON.stringify({
     }
 
     /**
-     * 整份替换队列（页面级播放 / 索引页切来源都走这里，按需由调用方保证时序）。
+     * 整份替换队列（页面级播放与索引页切换来源都经由此处，时序由调用方保证）。
      *
-     * `crossOrigin` 只有本地曲目（R2 放行了本站来源）才开，开了才能接频谱；
-     * 网易云那边的地址没有 CORS，开了会直接加载失败。
+     * `crossOrigin` 仅对本地曲目开启（R2 已对本站来源放行 CORS），开启后才能接入频谱；
+     * 网易云地址没有 CORS，开启后会导致加载直接失败。
      */
     function setPlaylist(tracks, index, autoPlay, crossOrigin) {
         if (errorSkipTimeout) {
@@ -647,10 +648,8 @@ const managerConfigStr = JSON.stringify({
         if (crossOrigin) {
             audio.crossOrigin = 'anonymous';
         } else {
-            // 歌单没有 CORS：元素要是已经被接进图谱了，就换一个新的（见 replaceAudio）
-            replaceAudio();
-            audio.crossOrigin = null;
-            audio.removeAttribute('crossorigin');
+            // 歌单无 CORS：换用未接入音频图谱、且不带 crossOrigin 的新元素（见 replaceAudio）
+            replaceAudio(false);
         }
 
         if (state.playlist.length === 0) {
@@ -677,7 +676,7 @@ const managerConfigStr = JSON.stringify({
         loadTrack(start, !!autoPlay);
     }
 
-    // ── Audio events → broadcast ─────────────────────────────
+    // ── 音频事件 → 广播 ─────────────────────────────
     function bindAudio(el) {
     el.addEventListener('timeupdate', function () {
         if (isNaN(el.duration)) return;
@@ -696,7 +695,7 @@ const managerConfigStr = JSON.stringify({
         updateMediaPosition();
     });
 
-    // 播放状态也同步给系统媒体卡（暂停保留卡片，只是状态变成 paused）
+    // 播放状态同步给系统媒体卡：暂停时保留卡片，仅将状态置为 paused
     el.addEventListener('play', function () {
         syncMediaPlayback(true);
     });
@@ -711,11 +710,11 @@ const managerConfigStr = JSON.stringify({
     });
 
     el.addEventListener('ended', function () {
-        // 单曲队列（页面级播放）放完就停，别自己重新循环；列表循环才续下一首
+        // 单曲队列（页面级播放）结束后停止，不自行重新循环；仅列表循环续播下一首
         if (state.playlist.length < 2 && state.playMode !== 1) {
             state.isPlaying = false;
             emit('fm:play-state', { isPlaying: false });
-            // 队列真的结束了：清掉系统媒体卡，而不是留一张「暂停」的假象
+            // 队列确实结束：清空系统媒体卡，避免系统侧显示为暂停状态
             clearMediaSession();
             return;
         }
@@ -725,16 +724,19 @@ const managerConfigStr = JSON.stringify({
     el.addEventListener('error', function () {
         var ver = loadVersion;
 
-        // 为了频谱给元素加了 crossOrigin：CDN 不放行当前来源时元素会直接加载失败
-        // （不是静音）。去掉属性重试一次，放弃频谱保住播放。
+        // 为接入频谱给元素设置了 crossOrigin：当 CDN 不放行当前来源（或网络抖动）时
+        // 元素会加载失败。此处的处理不能只去掉该元素的 crossorigin 后重试——
+        // 元素一旦接入 Web Audio 图谱，非 CORS 资源只会输出静音
+        // （MediaElementAudioSource outputs zeroes），实际表现是完全没有声音。
+        // 因此换用不带 crossorigin、且从未接入图谱的新元素，优先保证播放、放弃频谱。
         if (el.crossOrigin) {
-            console.warn('Audio CORS failed, retrying without crossOrigin');
+            console.warn('Audio load failed, retrying with a non-CORS element');
             var wantPlay = state.autoPlay;
-            el.crossOrigin = null;
-            el.removeAttribute('crossorigin');
-            el.removeAttribute('src');
-            currentTrackUrlIndex = 0;
+            // 先通知页面停止建立音频图谱（fm:cors-failed → markAnalyserUnavailable），
+            // 再替换元素；顺序颠倒时新元素可能再次被接入图谱
             emit('fm:cors-failed', {});
+            replaceAudio(false);
+            currentTrackUrlIndex = 0;
             tryPlayCurrentTrackUrl(wantPlay, ver);
             return;
         }
@@ -757,25 +759,25 @@ const managerConfigStr = JSON.stringify({
     });
     }
 
-    // ── Init (idempotent) ────────────────────────────────────
+    // ── 初始化（幂等） ────────────────────────────────────
     async function init() {
         if (state.initialized || state.initializing) return;
         state.initializing = true;
 
         try {
-            // 默认用本地曲目（有单曲页、完整版）；没有本地曲目才退回网易云歌单
+            // 默认使用本地曲目（有单曲页、完整版）；本地曲目为空时才退回网易云歌单
             var playlist = config.localPlaylist || [];
             if (playlist.length === 0 && config.meting) {
                 playlist = await fetchMetingData();
             }
 
-            // 拉歌单期间页面自己换了队列（播放本地曲目 / 索引页切来源）就别覆盖它
+            // 拉取歌单期间页面已自行更换队列（播放本地曲目或索引页切换来源）时不得覆盖
             if (state.initialized) return;
 
             state.playlist = playlist;
 
             if (state.playlist.length > 0) {
-                // Apply volume
+                // 应用音量
                 audio.volume = state.volume;
 
                 var startIndex = 0;
@@ -813,16 +815,16 @@ const managerConfigStr = JSON.stringify({
         }
     }
 
-    // ── Public API ───────────────────────────────────────────
+    // ── 对外接口 ───────────────────────────────────────────
     window.__musicManager = {
         init: init,
-        /** 队列替换（不自动 init，也不会去拉网易云歌单） */
+        /** 整份替换队列（不会自动 init，也不会拉取网易云歌单） */
         setPlaylist: setPlaylist,
-        /** 网易云歌单（带缓存）：索引页用它列曲目 */
+        /** 网易云歌单（带缓存）：索引页据此列出曲目 */
         loadMeting: function () { return fetchMetingData(); },
-        /** 供页面级播放器接时钟 / 频谱用 */
+        /** 供页面级播放器接入时钟与频谱使用 */
         getElement: function () { return audio; },
-        /** 本地曲目全集（构建期注入的默认队列，和当前放的是不是它无关） */
+        /** 本地曲目全集：构建期注入的默认队列，与当前播放的是否为该队列无关 */
         getLocalPlaylist: function () { return config.localPlaylist || []; },
         getState: function () {
             var track = state.playlist[state.currentIndex] || null;

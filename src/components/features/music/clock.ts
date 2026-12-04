@@ -1,12 +1,13 @@
 /**
  * 播放时钟
  *
- * `audio.currentTime` 只在少数时机刷新，逐帧读会得到台阶，节拍特效一抖就露馅。
- * 这里记住「某个 currentTime 对应哪个墙钟时刻」，播放中用 performance.now() 外推；
- * 外推值与元素报告的值差太多就重新对齐，播放/暂停/跳转/变速由事件强制对齐。
+ * `audio.currentTime` 只在少数时机刷新，逐帧读取会得到阶梯状的值，节拍特效随之抖动。
+ * 这里记录「某个 currentTime 对应哪个墙钟时刻」，播放中用 performance.now() 外推；
+ * 外推值与元素报告的值相差超过 `DRIFT_TOLERANCE` 时重新对齐，播放、暂停、跳转、
+ * 变速由事件强制对齐。
  *
- * 刻意不补偿输出延迟（baseLatency / outputLatency）：offset 是用户在音频时间轴上
- * 量的，补不补都能被它吸收。
+ * 刻意不补偿输出延迟（baseLatency / outputLatency）：offset 由用户在音频时间轴上
+ * 测量，无论是否补偿都会被它吸收。
  */
 
 /** 允许的最大漂移（秒）：超过就重新对齐 */
@@ -38,8 +39,8 @@ function sync(): void {
 /**
  * 立即把时钟锚到指定位置（秒）。
  *
- * `audio.currentTime = x` 之后 `seeked` 是异步来的，中间几帧还会读到旧位置——
- * 表现就是拖动后进度条先跳回去再跳回来。跳转时直接同步锚定即可。
+ * 对 `audio.currentTime` 赋值之后，`seeked` 事件异步到达，其间若干帧仍会读到旧位置，
+ * 表现为拖动进度后进度条先跳回旧位置再跳到目标位置。跳转时直接同步锚定可避免该现象。
  */
 export function syncAt(seconds: number): void {
 	anchorMedia = seconds;
@@ -58,7 +59,7 @@ export function attach(element: HTMLAudioElement): void {
 	}
 }
 
-/** 解绑（切页销毁 island 时调用）；之后 readTime() 返回 0 */
+/** 解绑（切页销毁 island 时调用）；解绑后 readTime() 返回初始位置 */
 export function detach(): void {
 	for (const { type, handler } of listeners) {
 		audio?.removeEventListener(type, handler);

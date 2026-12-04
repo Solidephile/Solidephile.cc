@@ -5,16 +5,16 @@ import { contextLatency } from "./audio-context";
 import { player } from "./player.svelte";
 
 /**
- * timing 校准面板：只有 URL 带 `?debug=1` 时才渲染
+ * timing 校准面板：仅当 URL 带 `?debug=1` 时渲染
  *
- * 只调 offset（BPM 在 frontmatter 里测好）：开节拍器，一边听一边微调，直到 click
- * 和鼓点重合。歌词、光晕读的是同一个 offset，会同步跟着动。
+ * 只调整 offset（BPM 已在 frontmatter 中测定）：开启节拍器后试听并微调 offset，
+ * 直到 click 与鼓点重合。歌词与光晕读取同一个 offset，会同步变化。
  *
- * 输出延迟由节拍器顺手测：它决定 `player.time` 的补偿量，和 click 的排程共用同一条
- * 时间轴，所以两边永远一致。
+ * 输出延迟也由节拍器一并测量：它决定 `player.time` 的补偿量，并与 click 的排程共用
+ * 同一条时间轴，因此两者始终一致。
  *
- * 面板里还有一行「特效区间」：与节拍环 / 光晕用同一判定，调 effects 时间戳时
- * 可以直接看出当前这一拍是否该闪。
+ * 面板另有一行「特效区间」：与节拍环、光晕使用同一判定，调整 effects 时间戳时
+ * 可直接看出当前这一拍是否应当闪烁。
  */
 
 let { effects = [] }: { effects?: number[][] } = $props();
@@ -26,11 +26,11 @@ let copied = $state(false);
 /** 节拍器 click 实际用的提前量（毫秒），只用于面板对照 */
 let clickLeadMs = $state(0);
 
-/** 每小节几拍：节拍器重音与格子都按它算 */
+/** 每小节的拍数：节拍器重音与格子数量都依据它计算 */
 const BEATS_PER_BAR = 4;
-/** 采样间隔（tick 数）：节拍器每 40ms 一次，这里相当于一秒一采 */
+/** 采样间隔（以 tick 计）：节拍器按固定周期回调，该值使延迟采样按秒级间隔进行 */
 const SAMPLE_EVERY = 25;
-/** 预热采样次数：新 context 刚恢复时读到的值还没稳定 */
+/** 预热采样次数：新建的 context 刚恢复时，读到的输出延迟尚未稳定 */
 const WARMUP_SAMPLES = 8;
 
 let ctx: AudioContext | null = null;
@@ -48,11 +48,11 @@ const beat = $derived(
 	track ? beatState(player.stageTime, track.bpm, player.stageOffset) : null,
 );
 
-/** 当前是小节里的第几格（0 起） */
+/** 当前是小节里的第几格（由零起算） */
 const cellIndex = $derived(
 	beat ? ((beat.beat % BEATS_PER_BAR) + BEATS_PER_BAR) % BEATS_PER_BAR : -1,
 );
-/** 踩到拍时 1，之后快速衰减 —— 格子与光晕共用同一个形状 */
+/** 踩到拍时为满值，随后快速衰减——格子与光晕共用同一形状 */
 const flash = $derived(beat && player.stagePlaying ? (1 - beat.phase) ** 3 : 0);
 const cells = Array.from({ length: BEATS_PER_BAR }, (_, index) => index);
 
@@ -101,7 +101,7 @@ async function copyOffset(): Promise<void> {
 }
 
 // ── 节拍器 ────────────────────────────────────────────────
-/** 短促的 click，峰值要给够才盖得住音乐 */
+/** 短促的 click：峰值需足够高，才能从音乐中分辨出来 */
 function click(when: number, accent: boolean): void {
 	if (!ctx) return;
 
@@ -118,11 +118,11 @@ function click(when: number, accent: boolean): void {
 	osc.stop(when + 0.1);
 }
 
-/** 提前一点排程，避免 setInterval 抖动影响落点 */
+/** 提前排程，避免 setInterval 抖动影响落点 */
 function schedule(): void {
 	if (ctx?.state !== "running") return;
 
-	// 采样与播放状态无关：暂停时也要让延迟值先收敛下来
+	// 采样与播放状态无关：暂停期间也需要让延迟值先完成收敛
 	tickCount += 1;
 	if (latencySamples <= WARMUP_SAMPLES || tickCount % SAMPLE_EVERY === 0) {
 		sampleLatency();
@@ -133,23 +133,23 @@ function schedule(): void {
 	const spb = 60 / track.bpm;
 	const now = player.stageTime;
 
-	// 拖动/暂停会让时间轴跳变；不重算的话旧的 lastClickAt 会把后面的拍全挡住
+	// 拖动或暂停会使时间轴跳变；不重算时旧的 lastClickAt 会阻止后续拍点排程
 	if (Number.isFinite(lastNow) && Math.abs(now - lastNow) > 0.4) {
 		lastClickAt = Number.NaN;
 	}
 	lastNow = now;
 
 	const first = Math.floor((now - player.stageOffset) / spb);
-	// click 排进图谱之后还要走一段输出延迟才真的出声，不补的话它永远比「听到的音乐」
-	// 晚一截；这个差值不能记到 offset 上——offset 只描述节拍在音频里的位置。
+	// click 排入图谱后仍需经过一段输出延迟才真正出声，不做补偿时它会持续晚于听到的音乐；
+	// 该差值不应计入 offset——offset 只描述节拍在音频中的位置。
 	const lead = contextLatency(ctx);
 
-	// 面板读数：click 用的是「此刻」的输出延迟，视觉读的是平滑后的 player.latency，
-	// 两者不一致时 click 就会相对视觉偏早/偏晚（差多少见面板的 click vs 视觉）
+	// 面板读数：click 使用当前时刻的输出延迟，视觉则读取平滑后的 player.latency；
+	// 两者不一致时 click 会相对视觉偏早或偏晚（差值见面板的 click vs 视觉一行）
 	const leadNow = Math.round(lead * 1000);
 	if (leadNow !== clickLeadMs) clickLeadMs = leadNow;
 
-	// 只排还没到的拍：允许迟到会让同一拍被排两次，听起来是一记双击
+	// 只排程尚未到达的拍点：允许补排迟到拍点会使同一拍被排程两次，听起来像一次双击
 	for (let index = first + 1; index <= first + 3; index++) {
 		const at = player.stageOffset + index * spb;
 		const delta = at - now;
@@ -157,7 +157,7 @@ function schedule(): void {
 		if (Math.abs(at - lastClickAt) < 0.02) continue;
 
 		const inBar = ((index % BEATS_PER_BAR) + BEATS_PER_BAR) % BEATS_PER_BAR;
-		// 减完落在过去时直接出声（只会在刚开播 / 刚拖动那一下发生），别丢掉这一拍
+		// 减去提前量后落在过去时刻时立即出声（仅在刚开始播放或刚拖动时发生），不应丢弃该拍
 		click(
 			Math.max(ctx.currentTime, ctx.currentTime + delta - lead),
 			inBar === 0,
@@ -167,9 +167,9 @@ function schedule(): void {
 }
 
 /**
- * 读一次输出延迟。
- * 刚 resume 的 context 头几次读到的值往往还没稳定，所以那几次直接跟随，
- * 之后再做指数平滑——否则一个偏小的种子会把整段播放锁在错误的补偿上。
+ * 读取一次输出延迟。
+ * 刚 resume 的 context 前几次读到的值通常尚未稳定，因此这几次直接采用读数值，
+ * 之后再做指数平滑——否则一个偏小的初始值会使整段播放停留在错误的补偿量上。
  */
 function sampleLatency(): void {
 	if (!ctx) return;
@@ -209,8 +209,8 @@ onDestroy(() => {
 	if (timer) clearInterval(timer);
 	if (copiedTimer) clearTimeout(copiedTimer);
 	void ctx?.close();
-	// 面板里的 offset 只是临时调试值：离开页面（或去掉 ?debug=1）就撤掉，
-	// 否则它会残留到下一首歌，让节拍环按上一首的 offset 走
+	// 面板中的 offset 仅为临时调试值：离开页面（或移除 ?debug=1）时撤除，
+	// 否则它会残留到下一首曲目，使节拍环沿用上一首的 offset
 	player.setOffsetOverride(null);
 });
 </script>
@@ -293,8 +293,8 @@ onDestroy(() => {
 {/if}
 
 <style>
-	/* 面板挂在 .music-host 里，直接用那边的 --music-ink（--deep-text 在深色模式下
-	   没有重定义，一直是深墨色，不能用） */
+	/* 面板位于 .music-host 内，直接使用该作用域的 --music-ink（--deep-text 在深色模式下
+	   没有重新定义，始终为深色墨，不可使用） */
 	.timing {
 		color: var(--content-meta);
 	}
@@ -338,7 +338,7 @@ onDestroy(() => {
 		will-change: opacity, transform;
 	}
 
-	/* 小节第一拍：底色淡一点、亮起来时更实，和其余三拍区分 */
+	/* 小节第一拍：底色更淡，点亮时更实，用于与其余拍位区分 */
 	.beat-cell--accent {
 		background: color-mix(in oklab, var(--primary) 55%, transparent);
 	}

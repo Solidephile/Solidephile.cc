@@ -8,8 +8,8 @@ export const musicPlayerConfig: MusicPlayerConfig = {
 	// 是否在侧边栏显示音乐播放器组件
 	showInSidebar: true,
 
-	// 曲目来源没有开关：本地 collection 优先，一首都没有时才回退到下面的网易云歌单
-	// （决定点在 MusicManager 的 init，不在这里）。
+	// 曲目来源没有开关：本地 collection 优先，一首都没有时才回退到下方的网易云歌单
+	// （判定点在 MusicManager 的 init 中，不在此处）。
 
 	// 默认音量 (0-1)
 	volume: 0.7,
@@ -17,16 +17,16 @@ export const musicPlayerConfig: MusicPlayerConfig = {
 	// 播放模式：'list'=列表循环, 'one'=单曲循环, 'random'=随机播放
 	playMode: "list",
 
-	// 是否显启用歌词
+	// 是否启用歌词
 	showLyrics: true,
 
-	// 媒体会话：Windows 音量弹窗 / Edge 媒体控制中心 / 手机锁屏里显示歌名、歌手、封面，
-	// 并接管系统播放控制（播放/暂停、上下一首、进度拖动）。本地曲目和网易云都生效。
+	// 媒体会话：在 Windows 音量弹窗 / Edge 媒体控制中心 / 手机锁屏中显示歌名、歌手与封面，
+	// 并接管系统播放控制（播放 / 暂停、上下一首、进度拖动）。本地曲目与网易云曲目均生效。
 	mediaSession: {
 		enable: true,
-		// 系统媒体卡第三行（album）：写站点名，一眼能看出是哪个站在放
+		// 系统媒体卡的 album 行：写入站点名，用于区分正在播放的来源站点
 		album: "Solidephile",
-		// 封面缺失 / 加载失败时用这张（512×512 PNG，放 public 下）
+		// 封面缺失或加载失败时使用的图片（方形 PNG，置于 public 下）
 		fallbackArtwork: "/assets/images/music-artwork.png",
 	},
 

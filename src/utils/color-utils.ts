@@ -1,19 +1,19 @@
 /**
- * 颜色工具：把站点的现代颜色语法转成 canvas 一定认得的形式。
+ * 颜色工具：将站点的现代颜色语法转换为 canvas 可识别的形式。
  *
- * canvas 的 `fillStyle` 只保证支持传统颜色写法；对 `oklch()` 这类新语法，
- * 有些引擎（或某些版本）会**静默忽略**——赋值不生效、颜色停在旧值。
- * 表现出来就是「改了主题色，画布里的颜色没变」，而且没有任何报错可查。
+ * canvas 的 `fillStyle` 只保证支持传统颜色写法；对于 `oklch()` 这类新语法，
+ * 部分引擎或版本会静默忽略——赋值不生效，颜色停留在旧值。
+ * 表现为修改主题色后画布内的颜色不变，且没有任何报错可查。
  *
- * 这里只处理站点实际会用到的 `oklch()`（`--primary` 等全站变量都是这个形式），
- * 其它写法原样返回，交给调用方去试。
+ * 此处仅处理站点实际会用到的 `oklch()`（`--primary` 等全站变量均为此形式），
+ * 其他写法原样返回，由调用方自行处理。
  */
 
 /**
- * `oklch(L C H[ / A])` → `rgb(r g b[ / a])`。
+ * 将 `oklch(L C H[ / A])` 转换为 `rgb(r g b[ / a])`。
  *
- * L / C 支持百分比写法（CSS Color 4：C 的 100% 等于 0.4），H 可带 `deg`，
- * 可选 alpha。解析不了（不是 oklch 或写法不认识）返回 null。
+ * L / C 支持百分比写法（CSS Color 4 规定 C 的百分比按色度满量程换算），H 可带 `deg`，
+ * alpha 可选。无法解析（不是 oklch 或写法不识别）时返回 null。
  */
 export function oklchToRgb(input: string): string | null {
 	const match =
@@ -60,7 +60,7 @@ export function oklchToRgb(input: string): string | null {
 	return alpha === null ? `rgb(${rgb})` : `rgb(${rgb} / ${alpha})`;
 }
 
-/** 给 canvas 用的颜色：能转成 rgb 就转，转不了原样返回 */
+/** 供 canvas 使用的颜色：可转换则转为 rgb，否则原样返回 */
 export function toCanvasColor(color: string): string {
 	return oklchToRgb(color) ?? color;
 }

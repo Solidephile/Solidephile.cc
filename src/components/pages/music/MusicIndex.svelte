@@ -9,8 +9,8 @@ import { formatDuration } from "@/utils/time-utils";
 /**
  * 音乐索引
  *
- * 切 tab 只切列表，不动正在播放的那一首；点整行才播放（本地队列 = 整份本地歌单，
- * 网易云则是整份歌单），本地曲目的标题另外可以进详情页。
+ * 切换来源只切换列表，不改动正在播放的曲目；点击整行触发播放，队列为对应来源的整份
+ * 歌单，本地曲目的标题额外提供通往详情页的链接。
  */
 let { entries }: { entries: MusicListEntry[] } = $props();
 
@@ -20,7 +20,7 @@ let mode = $state<Mode>("local");
 let metingEntries = $state<MusicListEntry[]>([]);
 let metingStatus = $state<"idle" | "loading" | "ready" | "error">("idle");
 
-// 接上全局播放器，才能知道哪一行正在放
+// 连接全局播放器，才能判断哪一行是当前曲目
 onMount(() => player.connect());
 
 const current = $derived(player.track?.audio ?? "");
@@ -29,7 +29,7 @@ function isCurrent(entry: MusicListEntry): boolean {
 	return current !== "" && current === entry.track.audio;
 }
 
-/** 本地行的元数据：artist · 年份 · 时长 · BPM（分类单独做成行尾胶囊） */
+/** 本地行的元数据：artist · 年份 · 时长 · BPM；分类单独渲染为行尾的标签 */
 function metaText(entry: MusicListEntry): string {
 	const parts = [entry.track.artist];
 	if (entry.year) parts.push(entry.year);
@@ -56,7 +56,7 @@ function selectMode(next: Mode): void {
 	if (mode === next) return;
 	mode = next;
 
-	// 切 tab 只换列表：不动队列，正在放的那一首继续放；真正换来源是按下某行的播放
+	// 切换来源只更换列表，不改动播放队列，正在播放的曲目继续播放；真正的来源切换由点击某一行触发
 	if (next === "meting") void loadMeting();
 }
 
@@ -67,7 +67,7 @@ function playLocal(entry: MusicListEntry): void {
 
 function playMetingRow(entry: MusicListEntry, index: number): void {
 	if (isCurrent(entry)) {
-		// 暂停/继续只归播放键：点当前这一条只负责「继续」，不负责暂停
+		// 暂停与继续由播放键负责；点击当前行只执行继续，不执行暂停
 		if (!player.playing) player.togglePause();
 		return;
 	}
@@ -126,8 +126,8 @@ function playMetingRow(entry: MusicListEntry, index: number): void {
 							{#if entry.track.slug}
 								<a class="title text-90" href={`/music/${entry.track.slug}/`}>
 									<span class="title-text">{entry.track.title}</span>
-									<!-- 箭头在链接内部：点标题或点箭头都进单曲页。文字放进
-									     .title-text 里负责截断，箭头不参与收缩 -->
+									<!-- 箭头位于链接内部，因此点击标题或箭头都会进入单曲页。文字放在
+									     .title-text 内负责截断，箭头不参与收缩 -->
 									<svg class="title-arrow" viewBox="0 0 16 16" aria-hidden="true">
 										<path d="M6 3l5 5-5 5" />
 									</svg>
@@ -150,8 +150,8 @@ function playMetingRow(entry: MusicListEntry, index: number): void {
 							</span>
 						{/if}
 
-						<!-- 整行点击 = 就地播放（不跳页）；标题链接浮在它上面，点标题只负责导航。
-						     正在播放的这一行不再可点：暂停/继续只归播放键，免得点一行就把歌停了 -->
+						<!-- 点击整行就地播放，不跳转页面；标题链接位于其上层，点击标题只执行导航。
+						     正在播放的行不提供点击：暂停与继续由播放键负责，避免点击行导致播放中断 -->
 						{#if !(active && player.playing)}
 							<button
 								type="button"
@@ -197,7 +197,7 @@ function playMetingRow(entry: MusicListEntry, index: number): void {
 						</span>
 					{/if}
 
-					<!-- 云端曲目没有详情页，标题不可点；整行点击 = 播放（正在播放的那行同理不可点） -->
+					<!-- 云端曲目没有详情页，标题不可点击；点击整行执行播放，正在播放的行同样不可点击 -->
 					{#if !(active && player.playing)}
 						<button
 							type="button"
@@ -229,7 +229,7 @@ function playMetingRow(entry: MusicListEntry, index: number): void {
 		gap: 0.75rem;
 	}
 
-	/* 来源切换：两颗胶囊 */
+	/* 来源切换：两个胶囊状按钮 */
 	.segmented {
 		display: inline-flex;
 		padding: 0.2rem;
@@ -281,8 +281,8 @@ function playMetingRow(entry: MusicListEntry, index: number): void {
 		transition: background-color 160ms ease;
 	}
 
-	/* 分割线用伪元素画成直线：给 .row 直接加 border-top 的话，1px 边框会沿着
-	   圆角往下拐，行与行之间会露出一小段弧（左上 / 右上角），深色下也看得见。
+	/* 分割线由伪元素绘制为直线：若直接给 .row 添加 border-top，边框会沿圆角弯折，
+	   行与行之间在左上 / 右上角露出一段弧形，深色模式下同样可见。
 	   长度取高亮圆角卡片顶边的直线段：两端各让出一个圆角半径 */
 	.row + .row::before {
 		content: "";
@@ -295,10 +295,10 @@ function playMetingRow(entry: MusicListEntry, index: number): void {
 		pointer-events: none;
 	}
 
-	/* 两档主题色底色：hover = 很淡的一层，当前曲目 = 再浓一档。
-	   用 color-mix 叠在卡片底色上，白天/黑夜都跟着 --primary 走，不需要额外的深色规则。
-	   顺序：当前曲目的规则放在 hover 之后，正在播放的那一行（已经不可点）
-	   不会被 hover 冲淡。 */
+	/* 主题色底色分两档：悬停为较淡的一层，当前曲目为更浓的一档。
+	   通过 color-mix 叠加在卡片底色上，浅色与深色模式都跟随 --primary，无需额外的深色规则。
+	   顺序上当前曲目的规则位于悬停规则之后，使正在播放的行（已不可点击）
+	   不会被悬停底色冲淡。 */
 	.row:hover {
 		background-color: color-mix(in oklab, var(--primary) 6%, transparent);
 	}
@@ -307,7 +307,7 @@ function playMetingRow(entry: MusicListEntry, index: number): void {
 		background-color: color-mix(in oklab, var(--primary) 13%, transparent);
 	}
 
-	/* 封面只是图片；整行的点击交给 .row-hit（透明覆盖层） */
+	/* 封面仅为图片；整行的点击由 .row-hit 透明覆盖层承接 */
 	.cover {
 		display: block;
 		width: 3.5rem;
@@ -321,7 +321,7 @@ function playMetingRow(entry: MusicListEntry, index: number): void {
 		background: color-mix(in oklab, var(--primary) 12%, transparent);
 	}
 
-	/* 覆盖整行的播放热区：在标题链接下面一层，所以点标题只跳转、点别处就播放 */
+	/* 覆盖整行的播放热区：层级位于标题链接之下，因此点击标题只跳转，点击其他区域执行播放 */
 	.row-hit {
 		position: absolute;
 		inset: 0;
@@ -338,9 +338,9 @@ function playMetingRow(entry: MusicListEntry, index: number): void {
 		outline-offset: -2px;
 	}
 
-	/* 正在播放：右侧的跳动频谱（和导航栏播放器列表里那套动画一致）。
-	   右端留白和分割线对齐：行的右 padding 0.25rem + 这里的 0.75rem = 1rem，
-	   等于 --radius-large，所以图标正好落在高亮圆角卡片的直线段右端 */
+	/* 正在播放：右侧的跳动频谱，与导航栏播放器列表使用同一套动画。
+	   右端留白与分割线对齐：行的右内边距与本元素的右外边距之和等于 --radius-large，
+	   因此图标正好落在高亮圆角卡片直线段的右端 */
 	.eq {
 		display: flex;
 		flex-shrink: 0;
@@ -402,8 +402,8 @@ function playMetingRow(entry: MusicListEntry, index: number): void {
 		text-decoration: none;
 	}
 
-	/* 只有本地曲目的标题是链接：浮到整行播放热区上面，点标题只跳转、不播放。
-	   云端曲目没有详情页，标题保持普通文本 —— 不设 z-index，点击就穿透到整行热区 */
+	/* 只有本地曲目的标题是链接：层级高于整行播放热区，点击标题只跳转、不播放。
+	   云端曲目没有详情页，标题保持普通文本，不设置 z-index，点击会穿透到整行热区 */
 	a.title {
 		position: relative;
 		z-index: 2;
@@ -412,7 +412,7 @@ function playMetingRow(entry: MusicListEntry, index: number): void {
 		gap: 0.3rem;
 	}
 
-	/* 截断交给内层文字：长标题只掐文字，右侧箭头始终留在原地 */
+	/* 截断由内层文字负责：长标题仅截断文字，右侧箭头位置保持不变 */
 	a.title .title-text {
 		min-width: 0;
 		overflow: hidden;
@@ -420,9 +420,8 @@ function playMetingRow(entry: MusicListEntry, index: number): void {
 		white-space: nowrap;
 	}
 
-	/* 「进入单曲页」的提示箭头：默认用比标题（black/90）稍浅的深灰，
-	   保持「提示」的强度而不是正文；hover / 键盘 focus 到标题时变主题色
-	   并右移 2px，指向「前进」 */
+	/* 「进入单曲页」的提示箭头：默认使用比标题略浅的深灰，保持提示层级而非正文强度；
+	   悬停或键盘聚焦到标题时切换为主题色，并向右微移，表示前进方向 */
 	a.title .title-arrow {
 		flex-shrink: 0;
 		width: 0.875rem;
@@ -438,7 +437,7 @@ function playMetingRow(entry: MusicListEntry, index: number): void {
 			transform 150ms ease;
 	}
 
-	/* 深色模式对称处理：压暗的白，比标题的 white/90 退一档 */
+	/* 深色模式的对称处理：使用压暗的白色，比标题退一档 */
 	:global(.dark) a.title .title-arrow {
 		color: rgba(255, 255, 255, 0.72);
 	}
@@ -465,8 +464,8 @@ function playMetingRow(entry: MusicListEntry, index: number): void {
 		}
 	}
 
-	/* 元数据一行：artist · 年份 · 时长 · BPM，行尾跟分类胶囊。
-	   不排成 flex，让文字自然换行（窄屏宁可两行也不丢信息） */
+	/* 元数据一行：artist · 年份 · 时长 · BPM，行尾跟随分类标签。
+	   不采用 flex 排列，使文字自然换行，窄屏下允许折成两行以保留全部信息 */
 	.meta {
 		margin: 0;
 		color: var(--content-meta);
@@ -474,10 +473,10 @@ function playMetingRow(entry: MusicListEntry, index: number): void {
 		line-height: 1.5;
 	}
 
-	/* 分类胶囊：行尾的「归属」标记，沿用原来标签那套淡主题色底。
-	   对齐用默认的 vertical-align: baseline —— inline-flex 的基线取自第一个
-	   flex 项，这样胶囊里的文字和元数据文字落在同一条基线上；用 middle
-	   （按盒子中线对齐）时胶囊盒会比文字低 1px 左右，看起来像没对齐 */
+	/* 分类标签：行尾的归属标记，沿用原有标签的淡主题色底色。
+	   对齐使用默认的 vertical-align: baseline：inline-flex 的基线取自第一个
+	   flex 项，使标签内的文字与元数据文字落在同一条基线上；使用 middle
+	   （按盒子中线对齐）时标签盒会比文字略低，显得未对齐 */
 	.meta-tag {
 		display: inline-flex;
 		align-items: center;

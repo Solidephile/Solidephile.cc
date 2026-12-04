@@ -100,7 +100,7 @@ function updateOffsetMs(value: number): void {
 			</p>
 		{/if}
 
-		<!-- 手动偏移：滑块粗调 + 输入框精调 -->
+		<!-- 手动偏移：滑块粗调、输入框精调 -->
 		<div class="mt-3 flex flex-wrap items-center gap-2 text-base">
 			<span class="text-(--content-meta)">手动偏移</span>
 			<input
@@ -151,12 +151,12 @@ function updateOffsetMs(value: number): void {
 		height: 18px;
 		margin: 0;
 		background: transparent;
-		/* input 默认不继承文字色（UA 会给 fieldtext），轨道混色会因此在深色模式下变黑 */
+		/* input 默认不继承文字色（UA 会设置为 fieldtext），轨道混色因此在深色模式下变黑 */
 		color: var(--content-meta);
 		cursor: pointer;
 	}
 
-	/* 参考播放条：细轨 + 主题色填充，从最左端填到当前值 */
+	/* 参照播放条：细轨加主题色填充，从最左端填充到当前值 */
 	.latency-range::-webkit-slider-runnable-track {
 		height: 4px;
 		border-radius: 999px;
@@ -205,8 +205,8 @@ function updateOffsetMs(value: number): void {
 		border-radius: 999px;
 	}
 
-	/* 去掉 number 输入框的上下箭头：深色模式下 WebKit 的 spin 按钮是白底，
-	   和输入框风格不搭；键盘方向键仍然可以微调 */
+	/* 移除 number 输入框的上下箭头：深色模式下 WebKit 的 spin 按钮为白底，
+	   与输入框风格不一致；键盘方向键仍然可以微调 */
 	.latency-number {
 		appearance: textfield;
 		-moz-appearance: textfield;
