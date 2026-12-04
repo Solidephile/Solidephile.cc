@@ -64,13 +64,6 @@ let showTranslation = $state(true);
 let wordMode = $state(true);
 /** 列表上下留白：取可视高度的一半，使首尾行也能滚到正中 */
 let gutter = $state(0);
-/**
- * 本次切行的过渡时长：滚动补间与当前行缩放共用。
- *
- * 由 `scrollTweenDuration` 按滚动距离算出，写入 CSS 变量 `--line-grow-ms`，
- * 使缩放与整列滚动同时开始、同时结束。
- */
-let growMs = $state(600);
 
 // 感知提前量统一在 lrc.ts 定义，导航栏播放器共用同一个值
 const lyricTime = $derived(player.stageTime + LYRIC_LEAD_MS / 1000);
@@ -381,23 +374,50 @@ onDestroy(() => {
 	if (box) cancelScrollTop(box);
 });
 
+/**
+ * 居中滚动到第 index 行所需的目标位置；行不存在时返回 null。
+ *
+ * 只依赖布局：当前行的 `transform` 缩放不参与布局，因此切行前后算出的目标一致，
+ * 模板（算过渡时长）与 effect（真正滚动）可以共用同一次测量。
+ */
+function centerTarget(container: HTMLElement, index: number): number | null {
+	const line = container.querySelector<HTMLElement>(`[data-index="${index}"]`);
+	if (!line) return null;
+
+	return Math.max(
+		0,
+		line.offsetTop - container.clientHeight / 2 + line.offsetHeight / 2,
+	);
+}
+
+/**
+ * 本次切行的过渡时长：滚动补间与当前行缩放共用，按滚动距离算出。
+ *
+ * 求值时机很重要：它必须在模板渲染时同步算出，并由每个 `.line` 的内联变量写出
+ * （与 `data-active` 同一次属性写入），`transform` 过渡才会用本次的时长启动。
+ * 若等到 `centerOn` 的 effect 再写、或写在祖先元素的变量上，浏览器已经用上一次
+ * 切行的时长开始了过渡，缩放与滚动在第一次切行后会明显错开。
+ */
+const growMs = $derived.by(() => {
+	const container = box;
+	const index = currentIndex;
+	if (!container || index < 0) return 600;
+
+	const target = centerTarget(container, index);
+	if (target === null) return 600;
+
+	return scrollTweenDuration(target - container.scrollTop);
+});
+
 /** 把第 index 行滚到可视区域正中 */
 function centerOn(index: number): void {
 	const container = box;
 	if (!container || index < 0) return;
 
-	const line = container.querySelector<HTMLElement>(`[data-index="${index}"]`);
-	if (!line) return;
+	const target = centerTarget(container, index);
+	if (target === null) return;
 
-	const target = Math.max(
-		0,
-		line.offsetTop - container.clientHeight / 2 + line.offsetHeight / 2,
-	);
-
-	// 先按本次滚动距离算出时长，再交给 transform 过渡使用，使缩放与滚动同时收住；
-	// 切行时布局不变，目标只需测量一次
-	growMs = scrollTweenDuration(target - container.scrollTop);
-
+	// 时长由 `growMs` 派生值提供；切行时布局不变，目标只需测量一次
 	animateScrollTop(container, target);
 }
 
@@ -509,7 +529,6 @@ onDestroy(() => {
 	data-plain-colors={plainColors ? "true" : undefined}
 	style:--lyric-align={align}
 	style:--line-origin={lineOrigin(align)}
-	style:--line-grow-ms={`${growMs}ms`}
 >
 	<div class="toolbar">
 		<div class="group" role="group" aria-label="歌词对齐">
@@ -576,6 +595,7 @@ onDestroy(() => {
 						data-active={isActive}
 						data-leaving={index === leavingIndex ? "true" : undefined}
 						style:--distance={distance}
+						style:--line-grow-ms={`${growMs}ms`}
 						style:--line-color={plainColors
 							? "var(--music-accent-strong)"
 							: line.color || "var(--music-accent-strong)"}
@@ -783,7 +803,8 @@ onDestroy(() => {
 		transform-origin: var(--line-origin, center);
 		/* 各行字号与行距一致，切行时整列高度不变，只有颜色、位置与轻微缩放在变化。
 		   缩放时长读取 `--line-grow-ms`（即本次滚动补间的时长），缓动与滚动一致，
-		   两者同时开始、同时结束 */
+		   两者同时开始、同时结束。该变量必须写在行元素自身上（与 `data-active` 同一次
+		   属性写入），写在祖先上时浏览器会先用旧时长启动过渡 */
 		transition:
 			opacity 260ms ease,
 			color 260ms ease,
