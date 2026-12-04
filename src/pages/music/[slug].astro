@@ -38,8 +38,13 @@ const { entry } = Astro.props;
 const { data } = entry;
 const { Content } = await render(entry);
 
-const lrcRaw = lrcFiles[`/src/content/music/${entry.id}.lrc`] ?? "";
-const lyrics = parseLrc(lrcRaw);
+const lrcRaw = lrcFiles[`/src/content/music/${entry.id}.lrc`];
+if (lrcRaw === undefined) {
+	console.warn(
+		`[music] 缺少歌词文件 src/content/music/${entry.id}.lrc：该页歌词将为空`,
+	);
+}
+const lyrics = parseLrc(lrcRaw ?? "");
 
 /** 传给播放器的曲目；单曲页当前只有一首，后续作品页与剧情页各自传入自己的队列 */
 const track: MusicTrack = {
@@ -52,7 +57,7 @@ const track: MusicTrack = {
 	offset: data.offset,
 	slug: entry.id,
 	// 歌词原文交给管理器（导航栏播放器需要），解析同样在页面侧完成
-	lrc: lrcRaw,
+	lrc: lrcRaw ?? "",
 };
 
 /** 元数据行只精确到日，避免时区使「同一天」显示为前一天 */

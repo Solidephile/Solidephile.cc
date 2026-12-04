@@ -48,6 +48,8 @@ $effect(() => {
 
 const duration = $derived(player.stageDuration);
 const shownTime = $derived(dragging ? dragValue : player.stageTime);
+/** 时长未知（云端曲目尚未加载出 metadata）时进度条不可用：否则区间会退化成 0~1 秒 */
+const seekable = $derived(duration > 0);
 const percent = $derived(
 	duration > 0 ? Math.min(100, Math.max(0, (shownTime / duration) * 100)) : 0,
 );
@@ -105,9 +107,10 @@ async function togglePlayback(): Promise<void> {
 		<input
 			type="range"
 			min="0"
-			max={duration || 1}
+			max={seekable ? duration : 1}
 			step="0.1"
 			value={shownTime}
+			disabled={!seekable}
 			aria-label="播放进度"
 			aria-valuetext={`${formatDuration(shownTime)} / ${formatDuration(duration)}`}
 			class="seek"
@@ -203,6 +206,12 @@ async function togglePlayback(): Promise<void> {
 		   颜色在深色模式下因此变为深灰，故此处显式指定 */
 		color: var(--music-ink);
 		cursor: pointer;
+	}
+
+	/* 时长未知时不可拖动：保留位置但降低不透明度，避免看起来仍可操作 */
+	.seek:disabled {
+		cursor: default;
+		opacity: 0.45;
 	}
 
 	.seek::-webkit-slider-runnable-track {

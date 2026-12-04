@@ -28,6 +28,15 @@ let {
 	effects?: number[][];
 } = $props();
 
+/**
+ * 接缝遮罩的 id。
+ *
+ * 同一页可能渲染多个节拍环，写死 id 会让后者的遮罩覆盖前者；`$props.id()` 在 SSR 与
+ * hydration 中取同一个值，不会造成 id 不一致。
+ */
+const instanceId = $props.id();
+const maskId = `beat-ring-seam-${instanceId}`;
+
 const geometry = $derived.by(() => {
 	const center = size / 2;
 	const radius = Math.max(3, center - stroke / 2 - 1);
@@ -85,7 +94,7 @@ const active = $derived.by(() => {
 	<defs>
 		<!-- 四条直边槽切出接缝：矩形长边平行，接缝两侧因此平行 -->
 		<mask
-			id="beat-ring-seam-mask"
+			id={maskId}
 			maskUnits="userSpaceOnUse"
 			x="0"
 			y="0"
@@ -106,7 +115,7 @@ const active = $derived.by(() => {
 		</mask>
 	</defs>
 
-	<g mask="url(#beat-ring-seam-mask)">
+	<g mask="url(#{maskId})">
 		{#each geometry.arcs as path, index (index)}
 			<path d={path} data-active={active === index} />
 		{/each}

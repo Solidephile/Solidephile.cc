@@ -668,14 +668,14 @@ const viewConfigStr = JSON.stringify({
         /**
          * 呈现延迟（秒）：歌词需跟随「听到的声音」，单曲页从 currentTime 中减去了
          * 输出延迟（`player.stageTime`），此处读取同一组本地值（测量值加手动偏移），
-         * 两处歌词才保持一致。自动估计值只保存在页面状态中，未校准且未设置手动偏移时
-         * 此处不产生补偿，与页面侧的差异极小。
+         * 两处歌词才保持一致。总补偿允许为负（手动偏移为负、尚未测量时），
+         * 与页面侧一致，不要夹到 0。
          */
         function readPresentationLatency() {
             try {
                 var measured = parseFloat(localStorage.getItem('music-output-latency') || '0') || 0;
                 var offsetMs = parseFloat(localStorage.getItem('music-output-latency-offset') || '0') || 0;
-                return Math.max(0, measured + offsetMs / 1000);
+                return measured + offsetMs / 1000;
             } catch (err) {
                 return 0;
             }
@@ -847,6 +847,7 @@ const viewConfigStr = JSON.stringify({
                 ui.progressBar.style.width = s.progress + '%';
                 ui.progressThumb.style.left = s.progress + '%';
                 ui.progressContainer.setAttribute('aria-valuenow', Math.round(s.progress).toString());
+                ui.progressContainer.setAttribute('aria-valuetext', s.currentTimeStr + ' / ' + s.durationStr);
                 ui.currentTime.innerText = s.currentTimeStr;
                 ui.totalTime.innerText = s.durationStr;
             }
@@ -908,6 +909,7 @@ const viewConfigStr = JSON.stringify({
                 ui.progressThumb.style.left = d.progress + '%';
                 ui.progressContainer.setAttribute('aria-valuenow', Math.round(d.progress).toString());
             }
+            ui.progressContainer.setAttribute('aria-valuetext', d.currentTimeStr + ' / ' + d.durationStr);
             ui.currentTime.innerText = d.currentTimeStr;
             ui.totalTime.innerText = d.durationStr;
             // 以事件时间作为新基准并向下一帧插值；时钟尚未运行（刚开播）时一并启动
@@ -1004,6 +1006,28 @@ const viewConfigStr = JSON.stringify({
         // 兜底：指针捕获未生效时（移出元素后再抬起指针），仍需在 window 上结束拖动，
         // 否则 isSeeking 会一直为 true，fm:time 不再更新进度条
         window.addEventListener('pointerup', endSeek);
+
+        // 键盘可达性：进度条是 `role="slider"` 的可聚焦容器，方向键微调、PageUp/PageDown
+        // 粗调、Home/End 跳到两端；Seek 后立即按新位置对齐歌词，不等待下一次 timeupdate
+        ui.progressContainer.addEventListener('keydown', function (e) {
+            var value = parseFloat(ui.progressContainer.getAttribute('aria-valuenow') || '0') / 100;
+            var step = e.shiftKey ? 0.1 : 0.02;
+            var next = null;
+            if (e.key === 'ArrowRight' || e.key === 'ArrowUp') next = value + step;
+            else if (e.key === 'ArrowLeft' || e.key === 'ArrowDown') next = value - step;
+            else if (e.key === 'PageUp') next = value + 0.1;
+            else if (e.key === 'PageDown') next = value - 0.1;
+            else if (e.key === 'Home') next = 0;
+            else if (e.key === 'End') next = 1;
+            if (next === null) return;
+
+            e.preventDefault();
+            next = Math.min(1, Math.max(0, next));
+            previewSeek(next);
+            mgr.seek(next);
+            syncLrcClock(mgr.getState().currentTime);
+            updateLrcHighlight(activeIndexAt(lrcNow()));
+        });
 
         // ── 抽屉逻辑（局部状态） ─────────────────────────────────
         ui.btnLrc.addEventListener('click', function () {

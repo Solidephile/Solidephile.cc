@@ -33,10 +33,10 @@ let {
 const NORMAL_BEATS = 2;
 /** 单次闪动的衰减时长（秒）：与触发周期无关，衰减结束后即全暗 */
 const FLASH_DECAY = 0.24;
-/** 衰减指数：越大消失得越快 */
-const DECAY = 1;
 /** 最终乘到 opacity 上的系数 */
 const MAX_OPACITY = 0.5;
+/** 光带宽度：舞台卡宽度的百分比，并限制上下限，避免窄屏过窄、宽屏过宽 */
+const glowWidth = $derived(`clamp(28px, ${width}%, 190px)`);
 
 function inKiai(time: number): boolean {
 	for (const range of kiai) {
@@ -73,7 +73,7 @@ const pulse = $derived.by(() => {
 	// 峰值位于触发那一拍，之后按固定时长衰减到完全透明，
 	// 剩余时间保持全暗，使感知到的闪动落在拍点上
 	const envelope = Math.max(0, 1 - (beatsSince * beat.spb) / FLASH_DECAY);
-	const value = envelope ** DECAY * (kiaiNow ? kiaiGain : gain) * MAX_OPACITY;
+	const value = envelope * (kiaiNow ? kiaiGain : gain) * MAX_OPACITY;
 
 	if (kiaiNow) {
 		// kiai：左右交替（首拍自左侧开始）
@@ -91,13 +91,13 @@ const pulse = $derived.by(() => {
 	class="glow"
 	data-side="left"
 	style:opacity={pulse.left}
-	style:--glow-width={`clamp(28px, ${width}%, 190px)`}
+	style:--glow-width={glowWidth}
 ></div>
 <div
 	class="glow"
 	data-side="right"
 	style:opacity={pulse.right}
-	style:--glow-width={`clamp(28px, ${width}%, 190px)`}
+	style:--glow-width={glowWidth}
 ></div>
 
 <style>

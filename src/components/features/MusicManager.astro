@@ -181,8 +181,13 @@ const managerConfigStr = JSON.stringify({
         return 'image/' + ext;
     }
 
+    /**
+     * 构造一条 Media Session 封面。
+     *
+     * 不写 `sizes`：封面来自 R2 与网易云两处，尺寸并不固定，写死一个值会让系统拿到错误的比例信息。
+     */
     function mediaArtworkEntry(url) {
-        var entry = { src: url, sizes: '512x512' };
+        var entry = { src: url };
         var type = mediaArtworkType(url);
         if (type) entry.type = type;
         return entry;
@@ -348,7 +353,12 @@ const managerConfigStr = JSON.stringify({
             }
             if (maxAge && Date.now() - (data.at || 0) > maxAge) return null;
 
-            return data.tracks;
+            // 旧缓存里可能存着缺 url 的条目：与网络结果保持同一套过滤规则
+            var tracks = data.tracks.filter(function (item) {
+                return item && typeof item.url === 'string' && item.url !== '';
+            });
+
+            return tracks.length > 0 ? tracks : null;
         } catch (e) {
             return null;
         }
@@ -394,15 +404,28 @@ const managerConfigStr = JSON.stringify({
                 var data = await res.json();
 
                 if (Array.isArray(data) && data.length > 0) {
-                    metingCache = data.map(function (item) {
-                        return {
-                            name: item.title || item.name || 'Unknown',
-                            artist: item.author || item.artist || 'Unknown',
-                            url: item.url,
-                            pic: item.pic || item.cover || '',
-                            lrc: item.lrc
-                        };
-                    });
+                    // 上游偶尔返回缺 url 的条目：这类条目在 loadTrack 里无法播放，
+                    // 先过滤掉；过滤后为空则视为该接口失败，继续尝试下一个
+                    var tracks = data
+                        .filter(function (item) {
+                            return item && typeof item.url === 'string' && item.url !== '';
+                        })
+                        .map(function (item) {
+                            return {
+                                name: item.title || item.name || 'Unknown',
+                                artist: item.author || item.artist || 'Unknown',
+                                url: item.url,
+                                pic: item.pic || item.cover || '',
+                                lrc: item.lrc
+                            };
+                        });
+
+                    if (tracks.length === 0) {
+                        // 全部条目都不合法：按接口失败处理，继续尝试下一个接口
+                        throw new Error('Meting returned no playable track');
+                    }
+
+                    metingCache = tracks;
                     writeMetingCache(metingCache);
                     return metingCache;
                 }
@@ -509,8 +532,17 @@ const managerConfigStr = JSON.stringify({
     // ── 曲目加载 ────────────────────────────────────────
     function loadTrack(index, autoPlay, auto) {
         if (index < 0 || index >= state.playlist.length) return;
-        state.currentIndex = index;
+
         var track = state.playlist[index];
+        if (!track || typeof track.url !== 'string' || track.url === '') {
+            // 缺播放地址的曲目（网易云接口偶尔如此）不进入加载流程，避免后面的
+            // url.match / audio.src 抛错，同时让界面显示失败提示而不是无声卡住
+            console.warn('Track without playable url:', track);
+            emit('fm:error', { message: config.i18n.error });
+            return;
+        }
+
+        state.currentIndex = index;
         var ver = ++loadVersion;
 
         if (errorSkipTimeout) {
@@ -563,6 +595,18 @@ const managerConfigStr = JSON.stringify({
         }
     }
 
+    /**
+     * 随机播放时取下一个下标：排除当前曲目，避免「下一首」把同一首从头再放一遍。
+     * 队列只有一首时只能返回它本身，等价于单曲重播。
+     */
+    function randomIndex(exclude) {
+        var total = state.playlist.length;
+        if (total <= 1) return Math.max(0, exclude);
+
+        var raw = Math.floor(Math.random() * (total - 1));
+        return raw >= exclude ? raw + 1 : raw;
+    }
+
     function playNext(auto) {
         if (state.playMode === 1 && auto) {
             // 单曲循环：直接回到起点重新播放。此处刻意不广播事件——曲目未更换且未暂停，
@@ -573,7 +617,7 @@ const managerConfigStr = JSON.stringify({
         }
         var nextIndex;
         if (state.playMode === 2) {
-            nextIndex = Math.floor(Math.random() * state.playlist.length);
+            nextIndex = randomIndex(state.currentIndex);
         } else {
             nextIndex = (state.currentIndex + 1) % state.playlist.length;
         }
@@ -583,7 +627,7 @@ const managerConfigStr = JSON.stringify({
     function playPrev() {
         var prevIndex;
         if (state.playMode === 2) {
-            prevIndex = Math.floor(Math.random() * state.playlist.length);
+            prevIndex = randomIndex(state.currentIndex);
         } else {
             prevIndex = (state.currentIndex - 1 + state.playlist.length) % state.playlist.length;
         }

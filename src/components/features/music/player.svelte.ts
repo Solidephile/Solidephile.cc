@@ -157,8 +157,6 @@ let index = $state(0);
 let playing = $state(false);
 let time = $state(0);
 let duration = $state(0);
-/** 当前队列来自哪里：本地曲目（完整）还是网易云歌单 */
-let source = $state<"local" | "meting">("meting");
 /** 播放模式：引擎是唯一真源，这里只是镜像（两套 UI 都读它） */
 let playMode = $state<PlayMode>("list");
 /** 音乐页正在展示的曲目；它决定页面上的歌词 / 节拍特效跟谁走 */
@@ -176,9 +174,15 @@ let measuredLatency = $state(0);
  * 正数让画面推迟，负数让画面提前；与自动测量值相加后生效。
  */
 let manualOffset = $state(0);
-/** 视觉实际减去的总补偿（秒） */
+/**
+ * 视觉实际减去的总补偿（秒）。
+ *
+ * 允许为负：手动偏移为负且还没有测量值时，总补偿就是负的——画面比声音提前，
+ * 这正是「负数让画面提前」的含义。不要在这里夹到 0，否则负向偏移完全失效，
+ * 面板上的「总补偿」也永远显示不出负值。
+ */
 function totalLatency(): number {
-	return Math.max(0, measuredLatency + manualOffset);
+	return measuredLatency + manualOffset;
 }
 
 /** 已经「测过」：有缓存值或节拍器写过，之后不再采用自动估计（设备切换时会被作废） */
@@ -599,10 +603,6 @@ export const player = {
 		return playing;
 	},
 
-	get source(): "local" | "meting" {
-		return source;
-	},
-
 	/** 播放模式（列表循环 / 单曲循环 / 随机） */
 	get playMode(): PlayMode {
 		return playMode;
@@ -670,7 +670,6 @@ export const player = {
 
 		tracks = list;
 		index = Math.max(0, Math.min(startIndex, Math.max(0, list.length - 1)));
-		source = nextSource;
 
 		const api = manager();
 		if (!api) return;

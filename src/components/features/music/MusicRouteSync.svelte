@@ -82,26 +82,33 @@ onMount(() => {
 	player.connect();
 	window.addEventListener("fm:track", onTrack);
 
+	// 首次进入不等 swup：swup 不可用时 `page:view` 永远不会触发，直接打开 / 刷新单曲页
+	// 就不会把队列切到该曲目。管理器初始化完成后再补一次，覆盖 island 早于管理器就绪的情况。
+	syncFromUrl();
+	window.addEventListener("fm:init", syncFromUrl);
+
 	let bound = false;
 	const bindSwup = (): void => {
 		if (bound) return;
 
-		if (window.swup?.hooks?.on) {
-			window.swup.hooks.on("page:view", syncFromUrl);
-			bound = true;
-			syncFromUrl();
+		const hooks = window.swup?.hooks;
+		if (!hooks?.on) {
+			document.addEventListener("swup:enable", bindSwup, { once: true });
 			return;
 		}
 
-		document.addEventListener("swup:enable", bindSwup, { once: true });
+		hooks.on("page:view", syncFromUrl);
+		bound = true;
 	};
+
 	bindSwup();
 
 	return () => {
 		window.removeEventListener("fm:track", onTrack);
+		window.removeEventListener("fm:init", syncFromUrl);
 		document.removeEventListener("swup:enable", bindSwup);
-		if (pendingTimer) clearTimeout(pendingTimer);
 		window.swup?.hooks?.off?.("page:view", syncFromUrl);
+		if (pendingTimer) clearTimeout(pendingTimer);
 	};
 });
 </script>

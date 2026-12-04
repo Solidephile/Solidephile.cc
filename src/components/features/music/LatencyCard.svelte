@@ -16,8 +16,12 @@ const OPEN_KEY = "music-latency-open";
 const measuredMs = $derived(Math.round(player.measuredLatency * 1000));
 const offsetMs = $derived(Math.round(player.manualOffset * 1000));
 const totalMs = $derived(Math.round(player.latency * 1000));
+/** 手动偏移范围（毫秒）：滑块、数字输入与填充比例共用同一组边界 */
+const OFFSET_LIMIT_MS = 300;
 /** 滑块从最左端到当前值的填充比例（和播放条一致） */
-const percent = $derived(((offsetMs + 300) / 600) * 100);
+const percent = $derived(
+	((offsetMs + OFFSET_LIMIT_MS) / (OFFSET_LIMIT_MS * 2)) * 100,
+);
 
 let open = $state(false);
 let calibrating = $state(false);
@@ -105,8 +109,8 @@ function updateOffsetMs(value: number): void {
 			<span class="text-(--content-meta)">手动偏移</span>
 			<input
 				type="range"
-				min="-300"
-				max="300"
+				min={-OFFSET_LIMIT_MS}
+				max={OFFSET_LIMIT_MS}
 				step="5"
 				value={offsetMs}
 				aria-label="手动延迟偏移（毫秒）"
@@ -117,12 +121,21 @@ function updateOffsetMs(value: number): void {
 			/>
 			<input
 				type="number"
-				min="-300"
-				max="300"
+				min={-OFFSET_LIMIT_MS}
+				max={OFFSET_LIMIT_MS}
 				step="5"
 				value={offsetMs}
 				aria-label="手动延迟偏移毫秒数"
-				oninput={(event) => updateOffsetMs(Number(event.currentTarget.value))}
+				oninput={(event) => {
+					const raw = event.currentTarget.value;
+					// 清空输入框时先不写入：Number("") 为 0，会把手动偏移静默重置
+					if (raw.trim() === "") return;
+					updateOffsetMs(Number(raw));
+				}}
+				onblur={(event) => {
+					// 失焦时恢复成当前生效值，避免输入框停在空内容上
+					event.currentTarget.value = String(offsetMs);
+				}}
 				class="latency-number w-20 rounded-md border border-(--line-divider) bg-transparent px-2 py-1 text-right tabular-nums text-90 focus:border-(--primary) focus:outline-none"
 			/>
 			<span class="text-(--content-meta)">ms</span>

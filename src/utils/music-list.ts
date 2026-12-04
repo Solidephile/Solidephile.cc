@@ -20,6 +20,17 @@ export async function getLocalMusicTracks(): Promise<LocalMusicTrack[]> {
 	const rank = (entry: (typeof entries)[number]): number =>
 		entry.data.order ?? Number.MAX_SAFE_INTEGER;
 
+	/** 读取同名 `.lrc`：缺失时在构建日志里给出提示，而不是静默得到空歌词 */
+	const readLrc = (slug: string): string => {
+		const raw = lrcFiles[`/src/content/music/${slug}.lrc`];
+		if (raw === undefined) {
+			console.warn(
+				`[music] 缺少歌词文件 src/content/music/${slug}.lrc：${slug} 的歌词将为空`,
+			);
+		}
+		return raw ?? "";
+	};
+
 	return entries
 		.sort(
 			(a, b) =>
@@ -36,7 +47,7 @@ export async function getLocalMusicTracks(): Promise<LocalMusicTrack[]> {
 			bpm: entry.data.bpm,
 			offset: entry.data.offset,
 			// 增强格式原文直接交给管理器：解析由页面控制器完成（引擎无法 import lrc.ts）
-			lrc: lrcFiles[`/src/content/music/${entry.id}.lrc`] ?? "",
+			lrc: readLrc(entry.id),
 			published: entry.data.published.toISOString().slice(0, 10),
 			category: entry.data.category,
 			tags: entry.data.tags,
